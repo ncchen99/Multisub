@@ -62,6 +62,7 @@ function makePage(path) {
   const document = {
     documentElement: html, head,
     createElement: (t) => new Node(t),
+    createElementNS: (ns, t) => new Node(t),
     createTextNode: (v) => new Text(v),
     querySelector: (s) => html.querySelector(s),
     querySelectorAll: (s) => html.querySelectorAll(s)
@@ -246,21 +247,20 @@ async function test(name, fn) {
     const pr = t.port().posted.find((m) => m.type === 'prioritize');
     assert.deepEqual(pr, { type: 'prioritize', kind: 'translate', movieId: '81', index: 37 });
 
-    // non-merged, but Netflix draws zh-Hant (not our primary): we draw both
-    // lines and hide Netflix's, instead of showing Chinese twice
+    // Always one stacked layout: whichever track Netflix shows (zh-Hant, the
+    // English primary, forced narratives), MultiSub draws both lines and
+    // hides Netflix's own; the old non-merged setting is ignored.
     await t.setSettings({ mergedMode: false });
     t.video.currentTime = 30;
     await sleep(150);
     assert.equal(t.overlayOriginal().textContent, 'line 7');
     assert.equal(t.overlayOriginal().style.display, 'flex');
     assert.ok(t.html.classList.contains('multisub-native-hidden'));
-    // Netflix switches to English (our primary): it draws the first line again
     t.fromPage({ type: 'active-track', movieId: '81', bcp47: 'en', audioBcp47: 'en' });
     await sleep(150);
-    assert.equal(t.overlayOriginal().style.display, 'none');
+    assert.equal(t.overlayOriginal().style.display, 'flex');
     assert.equal(t.overlayText().textContent, '翻譯七');
-    assert.ok(!t.html.classList.contains('multisub-native-hidden'));
-    // Netflix shows only forced narratives: not the full primary, draw it ourselves
+    assert.ok(t.html.classList.contains('multisub-native-hidden'));
     t.fromPage({ type: 'active-track', movieId: '81', bcp47: 'en', forced: true, audioBcp47: 'en' });
     await sleep(150);
     assert.equal(t.overlayOriginal().style.display, 'flex');
@@ -467,15 +467,6 @@ async function test(name, fn) {
     const keys = () => Object.keys(t.store.settings || {});
     // adopting the app's styles wrote the settings
     assert.equal(t.store.settings.styles.textColor, '#ffff00');
-    for (const k of ['mode', 'targetLang', 'annotateLevel']) assert.ok(!keys().includes(k), k);
-    // so does dragging the subtitles
-    await t.tabMessage({ type: 'set-drag-mode', enabled: true });
-    const text = t.overlayText();
-    text.dispatch('pointerdown', { pointerId: 1, clientY: 300 });
-    text.dispatch('pointermove', { pointerId: 1, clientY: 250 });
-    text.dispatch('pointerup', { pointerId: 1, clientY: 250 });
-    await sleep(20);
-    assert.equal(t.store.settings.bottomOffset, 20);
     for (const k of ['mode', 'targetLang', 'annotateLevel']) assert.ok(!keys().includes(k), k);
     assert.equal(t.store.settings.prefsUpdatedAt, 0);
     assert.equal((await t.status()).mode, 'netflix');
@@ -885,13 +876,13 @@ async function test(name, fn) {
     port.onMessage.fire({ type: 'progress', kind: 'translate', start: 7, items: ['翻譯七'] });
     await sleep(150);
     assert.ok(twoLines(t), 'original + translation');
-    // Not merged, Netflix draws the original: still the second of two lines.
+    // Netflix showing the original too changes nothing: MultiSub draws both.
     t.fromPage({ type: 'active-track', movieId: '81', bcp47: 'en', audioBcp47: 'en' });
     await t.setSettings({ mergedMode: false });
     await sleep(150);
-    assert.equal(t.overlayOriginal().style.display, 'none');
+    assert.equal(t.overlayOriginal().style.display, 'flex');
     assert.equal(t.overlayText().textContent, '翻譯七');
-    assert.ok(twoLines(t), "under Netflix's own line");
+    assert.ok(twoLines(t), 'still two lines');
     // annotate: the one line is the original itself
     await t.setSettings({ mode: 'annotate', mergedMode: true, prefsUpdatedAt: 20 });
     await sleep(150);
@@ -1011,10 +1002,10 @@ async function test(name, fn) {
     await at(20.2);
     assert.ok(!reserve(t), 'annotate never reserves second line');
 
-    // Non-merged mode never reserves a second line
+    // The retired mergedMode: false is ignored: still reserves, as in the default layout
     await t.setSettings({ mode: 'netflix', mergedMode: false, prefsUpdatedAt: 30 });
     await at(20.2);
-    assert.ok(!reserve(t), 'non-merged never reserves second line');
+    assert.ok(reserve(t), 'old non-merged setting ignored');
 
     // Hint shown -> does not reserve second line
     await t.setSettings({ mode: 'netflix', mergedMode: true, targetLang: 'ko', prefsUpdatedAt: 35 });

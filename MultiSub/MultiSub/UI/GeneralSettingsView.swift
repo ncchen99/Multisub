@@ -2,12 +2,14 @@
 //  GeneralSettingsView.swift
 //  MultiSub
 //
-//  Minimalist 一般設定:
-//  - Conditional dismissible top banner when the Safari extension isn't enabled
-//  - Card 1: 字幕偏好 (default mode, target language, vocab difficulty)
-//  - Card 2: AI 引擎 (MultiSub 免費內建 AI hero + quota progress + test/refresh +
-//            collapsed DisclosureGroup for BYOK API Key & local MLX models)
-//  - Card 3: Collapsed DisclosureGroup for 快取與維護 (cache stats/clear + updates)
+//  一般設定, one flat grouped Form (no boxes inside sections):
+//  - A dismissible row when the Safari extension isn't enabled
+//  - 字幕模式: three tiles with a mini preview, language, level (annotate only)
+//  - AI 引擎: 內建 AI | 自備金鑰. The built-in AI is locked behind
+//    「需要先同意使用條款」 until the data-use notice (also shown on first
+//    launch) is agreed to; then today's quota shows as a meter (已用 N%).
+//    Nothing is said about an engine that works.
+//  - 快取與更新, collapsed
 //
 
 import AppKit
@@ -46,6 +48,15 @@ struct GeneralSettingsView: View {
     @State private var testingHosted = false
     @State private var hostedFeedback: String?
     @State private var hostedFeedbackIsError = false
+
+    // AI engine: which half is shown, and the data-use notice (H-3)
+    private enum EngineChoice: Hashable { case hosted, byok }
+    @State private var engineChoice: EngineChoice = .hosted
+    @State private var didChooseEngineView = false
+    @State private var showConsentSheet = false
+    @State private var consentFromGate = false
+    /// 不同意 on the data-use notice; the first-launch notice isn't shown again.
+    @AppStorage("hostedConsentDeclinedAt") private var hostedDeclinedAt: Double = 0
 
     // Collapsible advanced sections
     @State private var showAdvancedEngine = false
@@ -91,6 +102,9 @@ struct GeneralSettingsView: View {
             cacheMaintenanceSection
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $showConsentSheet) {
+            HostedConsentSheet(onAgree: agreeToHostedConsent, onDecline: declineHostedConsent)
+        }
         .sheet(isPresented: $showCacheDetailSheet) {
             VStack(spacing: 0) {
                 HStack {
@@ -120,7 +134,7 @@ struct GeneralSettingsView: View {
         .onChange(of: downloadManager.activeDownloadIDs) { _, _ in refreshDiskSizes() }
         .onChange(of: router.requestedExpandAdvancedEngine) { _, expand in
             if expand {
-                showAdvancedEngine = true
+                engineChoice = .byok
                 router.requestedExpandAdvancedEngine = false
             }
         }
@@ -141,9 +155,18 @@ struct GeneralSettingsView: View {
         .task {
             selectedModelID = configStore.config.modelID
             idleUnloadMinutes = configStore.config.idleUnloadMinutes
+            if !didChooseEngineView {
+                didChooseEngineView = true
+                engineChoice = initialEngineChoice()
+            }
             if router.requestedExpandAdvancedEngine {
-                showAdvancedEngine = true
+                engineChoice = .byok
                 router.requestedExpandAdvancedEngine = false
+            }
+            // First launch: the data-use notice, once (until agreed or declined).
+            if !configStore.config.hasHostedConsent && hostedDeclinedAt == 0 {
+                consentFromGate = false
+                showConsentSheet = true
             }
             if router.requestedExpandCacheMaintenance {
                 showCacheMaintenance = true
@@ -177,14 +200,14 @@ struct GeneralSettingsView: View {
                         .font(.title2)
                         .foregroundStyle(Color.accentColor)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("啟用 Safari 擴充功能即可在 Netflix 立即使用免費雙語字幕")
+                        Text("還沒啟用 Safari 延伸功能")
                             .font(.subheadline.weight(.semibold))
-                        Text("在 Safari「設定 › 延伸功能」勾選 MultiSub，並在 Netflix 選擇「永遠允許」。")
+                        Text("在 Safari「設定 › 延伸功能」勾選 MultiSub，Netflix 選「永遠允許」。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 8)
-                    Button("前往 Safari 啟用") {
+                    Button("前往啟用") {
                         Task { safariOpenError = await SafariLauncher.openExtensionSettings() }
                     }
                     .buttonStyle(.borderedProminent)
@@ -209,64 +232,54 @@ struct GeneralSettingsView: View {
         }
     }
 
-    // MARK: - Card 1: 字幕偏好
+    // MARK: - 字幕模式
 
     private var subtitlePrefsSection: some View {
         Section {
-            VStack(alignment: .leading, spacing: 6) {
-                Picker("預設模式", selection: modeBinding) {
-                    Text("Netflix 雙語").tag(SubtitleMode.netflix)
-                    Text("AI 翻譯").tag(SubtitleMode.translate)
-                    Text("生字標註").tag(SubtitleMode.annotate)
-                }
-                .pickerStyle(.segmented)
+            ModeTilePicker(selection: modeBinding)
+                .padding(.vertical, 4)
 
-                Text(mode.summary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Picker("目標語言", selection: targetLangBinding) {
+            Picker("字幕語言", selection: targetLangBinding) {
                 ForEach(languageOptions) { option in
                     Text(option.label).tag(option.id)
                 }
             }
 
-            Picker("生字難度", selection: levelBinding) {
-                ForEach(SubtitleChoices.levels) { option in
-                    Text(option.label).tag(option.id)
+            if mode == .annotate {
+                Picker("難字程度", selection: levelBinding) {
+                    ForEach(SubtitleChoices.levels) { option in
+                        Text(option.label).tag(option.id)
+                    }
                 }
+                .pickerStyle(.segmented)
             }
-            .pickerStyle(.segmented)
         } header: {
-            Text("字幕偏好")
-        } footer: {
-            HStack {
-                Text("看片時也能從 Safari 工具列的 MultiSub 圖示即時切換。")
-                Spacer()
-                Button("開啟 Netflix") { SafariLauncher.openNetflix() }
-                    .buttonStyle(.link)
-                    .font(.caption)
-            }
+            Text("字幕模式")
         }
     }
 
-    // MARK: - Card 2: AI 引擎
+    // MARK: - AI 引擎
 
     private var aiEngineSection: some View {
         Section {
-            hostedHeroBlock
+            Picker("AI 引擎", selection: engineChoiceBinding) {
+                Label("內建 AI", systemImage: "sparkles").tag(EngineChoice.hosted)
+                Label("自備金鑰", systemImage: "key").tag(EngineChoice.byok)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
 
-            DisclosureGroup("進階：自備 API Key 或本機模型", isExpanded: $showAdvancedEngine) {
+            switch engineChoice {
+            case .hosted:
+                hostedRows
+            case .byok:
                 EngineSetupView()
-
-                Divider()
-                    .padding(.vertical, 4)
-
-                localModelsSubgroup
+                DisclosureGroup("本機模型", isExpanded: $showAdvancedEngine) {
+                    localModelsSubgroup
+                }
             }
         } header: {
-            Text("AI 引擎（預設：MultiSub 免費內建 AI）")
+            Text("AI 引擎")
         }
         .alert(ModelMemoryAdvisor.confirmationTitle(sizeKnown: pendingSizeKnown), isPresented: $showForceConfirm) {
             Button(pendingIsDownload ? "仍要下載" : "仍要使用", role: .destructive) {
@@ -288,98 +301,64 @@ struct GeneralSettingsView: View {
         }
     }
 
-    private var needsHostedConsent: Bool {
-        !configStore.config.hasHostedConsent
-            && (configStore.config.engine == .hosted || (configStore.config.engine == .auto && engineStatus?.active == nil))
+    private var engineChoiceBinding: Binding<EngineChoice> {
+        Binding(
+            get: { engineChoice },
+            set: { newValue in
+                engineChoice = newValue
+                hostedFeedback = nil
+                // Picking the locked built-in AI brings up the notice right away.
+                if newValue == .hosted && !configStore.config.hasHostedConsent {
+                    consentFromGate = true
+                    showConsentSheet = true
+                }
+            }
+        )
     }
 
-    /// H-3 / App Review 5.1.2(i): say what is sent where before the first
-    /// request to the MultiSub server, and only start after the user agrees.
-    private var hostedConsentBox: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("啟用免費內建 AI 前請先確認")
-                .font(.subheadline.weight(.semibold))
-            Text("翻譯時，正在播放影片的字幕文字、Netflix 影片編號與目標語言會傳送到 MultiSub 伺服器（Cloudflare），再交給 AI 供應商（Google Gemini，備援為 Anthropic Claude）產生翻譯。伺服器用這台 Mac 隨機產生的裝置代碼與加鹽雜湊後的 IP 計算每日額度；相同字幕的翻譯結果會以內容雜湊快取最多 30 天。不想傳送時，可改用本機模型或自己的 API Key。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Button("同意並啟用免費內建 AI") {
-                acceptHostedConsent()
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+    /// The half in use; the built-in AI unless your own key or local model is
+    /// set, or the notice was declined.
+    private func initialEngineChoice() -> EngineChoice {
+        switch configStore.config.engine {
+        case .cloud, .local: return .byok
+        case .hosted: return .hosted
+        case .auto:
+            if let active = engineStatus?.active, active != "hosted" { return .byok }
+            return !configStore.config.hasHostedConsent && hostedDeclinedAt > 0 ? .byok : .hosted
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.08)))
     }
 
-    private var hostedHeroBlock: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if needsHostedConsent {
-                hostedConsentBox
-            }
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 8) {
-                        StatusDot(
-                            color: activeEngineColor,
-                            text: activeEngineHeadline
-                        )
-                        .font(.headline)
-                    }
-                    if !isHostedActive {
-                        Text("目前使用進階引擎；隨時可一鍵切回免費內建 AI。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+    @ViewBuilder
+    private var hostedRows: some View {
+        if !configStore.config.hasHostedConsent {
+            LabeledContent {
+                Button {
+                    consentFromGate = true
+                    showConsentSheet = true
+                } label: {
+                    Label("需要先同意使用條款", systemImage: "lock")
                 }
-                Spacer(minLength: 8)
-                if !isHostedActive {
-                    Button("切回免費內建 AI") {
-                        switchBackToHosted()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                }
-            }
-
-            // Daily free quota progress
-            VStack(alignment: .leading, spacing: 6) {
-                let limit = max(1, quota?.limit ?? 6)
-                let remaining = max(0, min(limit, quota?.remaining ?? 6))
-                let episodesLeft = quota?.episodesLeft ?? remaining
-                let moviesLeft = quota?.moviesLeft ?? (remaining / 2)
-
-                HStack {
-                    Text("今日免費額度：剩餘 \(remaining) / \(limit) 點 · 可看 \(episodesLeft) 集影集 或 \(moviesLeft) 部電影")
-                        .font(.subheadline.weight(.medium))
-                    Spacer()
-                }
-
-                ProgressView(value: Double(remaining), total: Double(limit))
-                    .tint(remaining == 0 ? .orange : .green)
-
-                Text("影集 1 點 / 電影 2 點，同片當日不重複扣點，每日自動重置")
-                    .font(.caption)
+            } label: {
+                Text("免費，不用金鑰")
                     .foregroundStyle(.secondary)
             }
+        } else {
+            HostedQuotaMeter(quota: quota)
 
             HStack(spacing: 10) {
-                Button("測試連線") {
-                    runHostedTest()
+                if !isHostedActive {
+                    Button("改用內建 AI") { switchBackToHosted() }
+                        .buttonStyle(.borderedProminent)
                 }
-                .disabled(testingHosted)
-
-                Button("更新額度") {
-                    Task { await refreshQuotaFromServer() }
+                Button("測試連線") { runHostedTest() }
+                    .disabled(testingHosted)
+                Button("更新額度", systemImage: "arrow.clockwise") {
+                    Task { await refreshQuotaFromServer(announce: true) }
                 }
                 .disabled(refreshingQuota)
-
                 if testingHosted || refreshingQuota {
-                    ProgressView()
-                        .controlSize(.small)
+                    ProgressView().controlSize(.small)
                 }
-
                 Spacer()
             }
 
@@ -390,34 +369,11 @@ struct GeneralSettingsView: View {
                     .textSelection(.enabled)
             }
         }
-        .padding(.vertical, 4)
-    }
-
-    private var activeEngineColor: Color {
-        guard let active = engineStatus?.active else { return .orange }
-        if active == "hosted", let q = quota, q.remaining == 0 { return .orange }
-        return .green
-    }
-
-    private var activeEngineHeadline: String {
-        guard let status = engineStatus else { return "MultiSub 免費內建 AI" }
-        switch status.active {
-        case "hosted":
-            return "MultiSub 免費內建 AI"
-        case "cloud":
-            return "\(status.providerName) · \(status.model)"
-        case "local":
-            return "本機模型 · \(ModelCatalog.displayName(for: status.localModelId))"
-        default:
-            return "AI 引擎尚未就緒"
-        }
     }
 
     @ViewBuilder
     private var localModelsSubgroup: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("本機 MLX 模型管理")
-                .font(.subheadline.weight(.semibold))
             Text("這台 Mac 有 \(ModelCatalog.formatBytes(Int64(ProcessInfo.processInfo.physicalMemory))) 記憶體，橘燈表示偏大，紅燈表示可能跑不動。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -461,7 +417,7 @@ struct GeneralSettingsView: View {
 
     private var cacheMaintenanceSection: some View {
         Section {
-            DisclosureGroup("進階：快取與維護", isExpanded: $showCacheMaintenance) {
+            DisclosureGroup("快取與更新", isExpanded: $showCacheMaintenance) {
                 // Cache summary & quick actions
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -578,37 +534,55 @@ struct GeneralSettingsView: View {
         engineStatus = await Translator.engineStatus(config: configStore.config)
     }
 
-    private func acceptHostedConsent() {
-        configStore.update { $0.recordHostedConsent() }
-        hostedFeedback = "已啟用 MultiSub 免費內建 AI。"
-        hostedFeedbackIsError = false
+    /// 同意: the built-in AI may be used. From 「需要先同意使用條款」 it also
+    /// becomes the engine; from the first-launch notice an engine already
+    /// set up (your own key, a local model) stays.
+    private func agreeToHostedConsent() {
+        let fromGate = consentFromGate
+        configStore.update { config in
+            config.recordHostedConsent()
+            if fromGate { config.engine = .hosted }
+        }
+        hostedDeclinedAt = 0
+        showConsentSheet = false
+        if fromGate { engineChoice = .hosted }
+        hostedFeedback = nil
         Task {
             await refreshEngineStatus()
             await refreshQuotaFromServer()
         }
+    }
+
+    /// 不同意: only your own key or a local model; the built-in AI stays locked.
+    private func declineHostedConsent() {
+        hostedDeclinedAt = SharedPrefs.nowMs
+        showConsentSheet = false
+        if configStore.config.engine == .hosted {
+            configStore.update { $0.engine = .auto }
+        }
+        engineChoice = .byok
+        Task { await refreshEngineStatus() }
     }
 
     private func switchBackToHosted() {
         configStore.update { $0.engine = .hosted }
-        hostedFeedback = configStore.config.hasHostedConsent
-            ? "已切回 MultiSub 免費內建 AI。"
-            : "已切回 MultiSub 免費內建 AI，請先在上方同意後啟用。"
-        hostedFeedbackIsError = false
+        hostedFeedback = nil
         Task {
             await refreshEngineStatus()
             await refreshQuotaFromServer()
         }
     }
 
-    private func refreshQuotaFromServer() async {
+    private func refreshQuotaFromServer(announce: Bool = false) async {
         guard configStore.config.hasHostedConsent else { return }
         refreshingQuota = true
         defer { refreshingQuota = false }
         do {
             let fresh = try await HostedLLM.shared.fetchQuota()
             quota = fresh
-            hostedFeedback = "額度已更新。"
-            hostedFeedbackIsError = false
+            if announce {
+                hostedFeedback = nil
+            }
         } catch {
             hostedFeedback = "無法更新額度：\(error.localizedDescription)"
             hostedFeedbackIsError = true
@@ -617,7 +591,7 @@ struct GeneralSettingsView: View {
 
     private func runHostedTest() {
         testingHosted = true
-        hostedFeedback = "連線測試中…"
+        hostedFeedback = nil
         hostedFeedbackIsError = false
         let lang = targetLang
         Task {
@@ -626,7 +600,7 @@ struct GeneralSettingsView: View {
                 let result = try await HostedLLM.shared.testEngine(targetLang: lang)
                 if let q = result.quota { quota = q }
                 let sec = String(format: "%.1f", Double(result.latencyMs) / 1000)
-                hostedFeedback = "連線正常（\(sec) 秒）：「\(result.sample)」"
+                hostedFeedback = "回應時間 \(sec) 秒，試譯：「\(result.sample)」"
                 hostedFeedbackIsError = false
             } catch {
                 hostedFeedback = "測試失敗：\(error.localizedDescription)"
@@ -893,4 +867,235 @@ struct GeneralSettingsView: View {
         updateDownloadManager.start(from: downloadURL, suggestedFileName: "MultiSub-\(version).dmg")
     }
     #endif
+}
+
+// MARK: - 字幕模式 tiles
+
+/// Three side-by-side choices, each a short title over a mini preview of what
+/// the video will show. Arrow keys move between them (radio group).
+private struct ModeTilePicker: View {
+    @Binding var selection: SubtitleMode
+    @FocusState private var focused: SubtitleMode?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(SubtitleMode.allCases) { mode in
+                tile(mode)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("字幕模式")
+        .onKeyPress(.leftArrow) { move(-1) }
+        .onKeyPress(.rightArrow) { move(1) }
+    }
+
+    private func move(_ step: Int) -> KeyPress.Result {
+        let all = SubtitleMode.allCases
+        guard let i = all.firstIndex(of: selection) else { return .ignored }
+        let next = all[(i + step + all.count) % all.count]
+        selection = next
+        focused = next
+        return .handled
+    }
+
+    private func tile(_ mode: SubtitleMode) -> some View {
+        let selected = selection == mode
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return Button {
+            selection = mode
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                ModeMiniPreview(mode: mode)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Self.title(mode))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(Self.blurb(mode))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .padding(.horizontal, 2)
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(shape)
+            .overlay(shape.strokeBorder(selected ? MSBrand.accent : Color.primary.opacity(0.12), lineWidth: selected ? 2 : 1))
+            .overlay(alignment: .topTrailing) {
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, MSBrand.accent)
+                        .font(.body)
+                        .padding(10)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .focused($focused, equals: mode)
+        .accessibilityLabel(Self.title(mode))
+        .accessibilityHint(Self.blurb(mode))
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
+    static func title(_ mode: SubtitleMode) -> String {
+        switch mode {
+        case .netflix: return "Netflix 雙語"
+        case .translate: return "AI 翻譯"
+        case .annotate: return "生字標註"
+        }
+    }
+
+    static func blurb(_ mode: SubtitleMode) -> String {
+        switch mode {
+        case .netflix: return "疊上官方字幕，不用 AI"
+        case .translate: return "每部片都能有雙語字幕"
+        case .annotate: return "在難字旁標上意思"
+        }
+    }
+}
+
+/// A dark "video" with the subtitle lines that mode draws.
+private struct ModeMiniPreview: View {
+    let mode: SubtitleMode
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(LinearGradient(colors: [Color(white: 0.2), Color(white: 0.08)], startPoint: .top, endPoint: .bottom))
+            VStack(spacing: 3) {
+                switch mode {
+                case .netflix, .translate:
+                    line(Text("Where are you going?"))
+                    line(Text("你要去哪裡？"))
+                case .annotate:
+                    line(Text("That was a ") + Text("reckless").foregroundColor(.yellow).bold()
+                        + Text(" 魯莽的").foregroundColor(.yellow).font(.system(size: 8)) + Text(" move."))
+                }
+            }
+            .padding(.bottom, 8)
+            if mode == .translate {
+                Label("AI", systemImage: "sparkles")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .background(Capsule().fill(.white.opacity(0.14)))
+                    .padding(6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        .frame(height: 66)
+        .accessibilityHidden(true)
+    }
+
+    private func line(_ text: Text) -> some View {
+        text
+            .font(.system(size: 10))
+            .foregroundColor(.white)
+            .lineLimit(1)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(RoundedRectangle(cornerRadius: 3).fill(.black.opacity(0.55)))
+    }
+}
+
+// MARK: - Today's free quota
+
+/// 今日免費額度 as a bar of what's used: green until all of it is, red at 100%.
+private struct HostedQuotaMeter: View {
+    let quota: HostedQuota?
+
+    var body: some View {
+        let limit = max(1, quota?.limit ?? 6)
+        let remaining = max(0, min(limit, quota?.remaining ?? limit))
+        let used = limit - remaining
+        let percent = Int((Double(used) / Double(limit) * 100).rounded())
+        let full = used >= limit
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("今日免費額度")
+                Spacer()
+                Text("已用 \(percent)%")
+                    .monospacedDigit()
+                    .fontWeight(.semibold)
+                    .foregroundStyle(full ? Color.red : Color.primary)
+            }
+            ProgressView(value: Double(used), total: Double(limit))
+                .tint(full ? .red : .green)
+                .accessibilityLabel("今日免費額度")
+                .accessibilityValue("已用 \(percent)%")
+            Text(footnote(limit: limit))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func footnote(limit: Int) -> String {
+        var text = "影集一集 1 點，電影 2 點，每天 \(limit) 點；同一部片當天重看不扣點。"
+        if let raw = quota?.resetAt, let date = ISO8601DateFormatter().date(from: raw) {
+            text = date.formatted(date: .omitted, time: .shortened) + " 重置。" + text
+        }
+        return text
+    }
+}
+
+// MARK: - Data-use notice (H-3)
+
+/// Shown on first launch and from 「需要先同意使用條款」. 同意 allows the
+/// built-in AI; 不同意 leaves your own key or a local model.
+private struct HostedConsentSheet: View {
+    let onAgree: () -> Void
+    let onDecline: () -> Void
+
+    private let points = [
+        "要翻譯的字幕文字、Netflix 影片編號和目標語言會送到 MultiSub 伺服器（multisub-api.ncchen99.workers.dev，Cloudflare 託管），再交給 Google Gemini 處理，必要時改用 Anthropic Claude。",
+        "每日額度用這台 Mac 隨機產生的裝置代碼和加鹽雜湊過的 IP 計算，不保存原始 IP，用量紀錄隔天刪除。",
+        "翻譯結果在伺服器快取最多 30 天，重看同一集時直接使用。快取裡沒有帳號或裝置資訊。",
+        "不同意的話，可以改用自己的 API Key 或本機模型，字幕不會經過 MultiSub 伺服器。",
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label {
+                Text("使用內建 AI 前，先看資料怎麼處理")
+                    .font(.title3.weight(.semibold))
+            } icon: {
+                Image(systemName: "checkmark.shield")
+                    .foregroundStyle(MSBrand.accent)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(points, id: \.self) { point in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("•").foregroundStyle(.secondary)
+                        Text(point)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .font(.callout)
+
+            Divider()
+
+            HStack {
+                if let url = MultiSubLinks.privacyPolicy {
+                    Link(destination: url) {
+                        Label("隱私權政策", systemImage: "arrow.up.right.square")
+                    }
+                }
+                Spacer()
+                Button("不同意", action: onDecline)
+                    .keyboardShortcut(.cancelAction)
+                Button("同意並使用", action: onAgree)
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(24)
+        .frame(width: 460)
+        .interactiveDismissDisabled()
+    }
 }

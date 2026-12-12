@@ -107,14 +107,12 @@ struct EngineSetupView: View {
 
     var body: some View {
         Group {
-            statusRow
-            Picker("設定方式", selection: $tab) {
-                Text("API Key（推薦）").tag(EngineSetupTab.cloud)
-                Text("本機模型（離線）").tag(EngineSetupTab.local)
+            if let problem = problemText {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .font(.callout)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: .infinity)
+            tabPicker
 
             switch tab {
             case .cloud: cloudRows
@@ -129,6 +127,19 @@ struct EngineSetupView: View {
 
     // MARK: - Status
 
+    /// Only what is wrong, with the fix; nothing while an engine works.
+    private var problemText: String? {
+        guard let status, status.active == nil else { return nil }
+        if status.configured != .local, let provider = savedProviderAwaitingConsent {
+            return "還沒同意傳送到 \(provider.consentRecipient)，請按「儲存並測試」"
+        }
+        switch status.configured {
+        case .local: return "本機模型還沒下載"
+        case .cloud: return "API Key 還沒設定好"
+        case .hosted, .auto: return "還沒設定 AI 引擎：填入自己的 API Key，或下載本機模型"
+        }
+    }
+
     /// Lifecycle modifiers live on this always-present row instead of on the
     /// Group: a modifier on a Group is applied to every child, which would
     /// run each task once per row. A grouped Form can also unload a row that
@@ -136,11 +147,14 @@ struct EngineSetupView: View {
     /// the task only does what is safe to repeat (the draft loads once), and
     /// nothing that must happen relies on this row's `onChange` (see
     /// `startLocalDownload`).
-    private var statusRow: some View {
-        LabeledContent("目前使用") {
-            StatusDot(color: status?.active == nil ? .orange : .green, text: statusText)
-                .foregroundStyle(status?.active == nil ? .secondary : .primary)
+    private var tabPicker: some View {
+        Picker("設定方式", selection: $tab) {
+            Text("API Key").tag(EngineSetupTab.cloud)
+            Text("本機模型").tag(EngineSetupTab.local)
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(maxWidth: .infinity)
         .task {
             if !didLoadDraft {
                 didLoadDraft = true
@@ -170,28 +184,6 @@ struct EngineSetupView: View {
             guard wasDownloading, !isDownloading, Translator.isModelDownloaded(localModelID) else { return }
             measureLocalModel()
             Task { await refreshStatus() }
-        }
-    }
-
-    private var statusText: String {
-        guard let status else { return "檢查中…" }
-        switch status.active {
-        case "hosted":
-            return "MultiSub 免費內建 AI"
-        case "cloud":
-            return "\(status.providerName) · \(status.model)"
-        case "local":
-            return "本機模型 · \(ModelCatalog.displayName(for: status.localModelId))"
-        default:
-            if status.configured != .local, let provider = savedProviderAwaitingConsent {
-                return "尚未同意傳送到 \(provider.consentRecipient)，請按「儲存並測試」"
-            }
-            switch status.configured {
-            case .hosted: return "MultiSub 免費內建 AI"
-            case .local: return "本機模型還沒下載"
-            case .cloud: return "API Key 還沒設定好"
-            case .auto: return "尚未設定"
-            }
         }
     }
 

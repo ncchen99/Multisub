@@ -22,6 +22,9 @@
 		22F5F68A2FF6D34F00A10F74 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 22F5F6822FF6D34F00A10F74 /* manifest.json */; };
 		22F5F68B2FF6D34F00A10F74 /* inject.js in Resources */ = {isa = PBXBuildFile; fileRef = 22F5F6832FF6D34F00A10F74 /* inject.js */; };
 		22F5F68C2FF6D34F00A10F74 /* popup.css in Resources */ = {isa = PBXBuildFile; fileRef = 22F5F6842FF6D34F00A10F74 /* popup.css */; };
+		7A51C0DE0000000000000013 /* lucide-sprite.svg in Resources */ = {isa = PBXBuildFile; fileRef = 7A51C0DE0000000000000003 /* lucide-sprite.svg */; };
+		7A51C0DE0000000000000012 /* ui-select.css in Resources */ = {isa = PBXBuildFile; fileRef = 7A51C0DE0000000000000002 /* ui-select.css */; };
+		7A51C0DE0000000000000011 /* ui-select.js in Resources */ = {isa = PBXBuildFile; fileRef = 7A51C0DE0000000000000001 /* ui-select.js */; };
 		22F5F68D2FF6D34F00A10F74 /* content.js in Resources */ = {isa = PBXBuildFile; fileRef = 22F5F6852FF6D34F00A10F74 /* content.js */; };
 		4D580000000000000000AA06 /* MLXLLM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D580000000000000000AA02 /* MLXLLM */; };
 		4D580000000000000000AA07 /* MLXLMCommon in Frameworks */ = {isa = PBXBuildFile; productRef = 4D580000000000000000AA03 /* MLXLMCommon */; };
@@ -139,6 +142,9 @@
 		22F5F6822FF6D34F00A10F74 /* manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = manifest.json; path = ../../extension/manifest.json; sourceTree = "<group>"; };
 		22F5F6832FF6D34F00A10F74 /* inject.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = inject.js; path = ../../extension/inject.js; sourceTree = "<group>"; };
 		22F5F6842FF6D34F00A10F74 /* popup.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; name = popup.css; path = ../../extension/popup.css; sourceTree = "<group>"; };
+		7A51C0DE0000000000000003 /* lucide-sprite.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = lucide-sprite.svg; path = ../../extension/lucide-sprite.svg; sourceTree = "<group>"; };
+		7A51C0DE0000000000000002 /* ui-select.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; name = ui-select.css; path = ../../extension/ui-select.css; sourceTree = "<group>"; };
+		7A51C0DE0000000000000001 /* ui-select.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = ui-select.js; path = ../../extension/ui-select.js; sourceTree = "<group>"; };
 		22F5F6852FF6D34F00A10F74 /* content.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = content.js; path = ../../extension/content.js; sourceTree = "<group>"; };
 		4D580000000000000000AA0E /* ModelDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelDownloader.swift; sourceTree = "<group>"; };
 		4D580000000000000000AA20 /* StreamingDownloadDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamingDownloadDelegate.swift; sourceTree = "<group>"; };
@@ -333,6 +339,9 @@
 				22F5F6822FF6D34F00A10F74 /* manifest.json */,
 				22F5F6832FF6D34F00A10F74 /* inject.js */,
 				22F5F6842FF6D34F00A10F74 /* popup.css */,
+				7A51C0DE0000000000000003 /* lucide-sprite.svg */,
+				7A51C0DE0000000000000002 /* ui-select.css */,
+				7A51C0DE0000000000000001 /* ui-select.js */,
 				22F5F6852FF6D34F00A10F74 /* content.js */,
 				4D58000000000000000E0001 /* icon-48.png */,
 				4D58000000000000000E0003 /* icon-96.png */,
@@ -480,6 +489,9 @@
 				4D58000000000000000E000E /* background.html in Resources */,
 				22F5F6892FF6D34F00A10F74 /* overlay.css in Resources */,
 				22F5F68C2FF6D34F00A10F74 /* popup.css in Resources */,
+				7A51C0DE0000000000000013 /* lucide-sprite.svg in Resources */,
+				7A51C0DE0000000000000012 /* ui-select.css in Resources */,
+				7A51C0DE0000000000000011 /* ui-select.js in Resources */,
 				22F5F6872FF6D34F00A10F74 /* background.js in Resources */,
 				22F5F68A2FF6D34F00A10F74 /* manifest.json in Resources */,
 				22F5F6882FF6D34F00A10F74 /* popup.html in Resources */,
@@ -722,7 +734,7 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.3.0;
+				MARKETING_VERSION = 1.3.1;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -758,7 +770,7 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.3.0;
+				MARKETING_VERSION = 1.3.1;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -796,7 +808,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.3.0;
+				MARKETING_VERSION = 1.3.1;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,
@@ -837,7 +849,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.3.0;
+				MARKETING_VERSION = 1.3.1;
 				OTHER_LDFLAGS = (
 					"-framework",
 					SafariServices,

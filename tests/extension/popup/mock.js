@@ -31,7 +31,7 @@
         const r = (cfg.replies || {})[m.type];
         if (m.type === 'ping-native') { await sleep(cfg.pingDelay || 0); return { ok: true, engine: cfg.engine, quota: cfg.quota, prefs: cfg.prefs || { updatedAt: 0 } }; }
         if (m.type === 'vocab-status') { await sleep(10); return copy(Object.assign({ movieId: m.movieId }, vocabStatus())); }
-        if (m.type === 'open-app') return r || { ok: true };
+        if (r) return copy(r);
         return { ok: true };
       }
     },

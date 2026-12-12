@@ -36,7 +36,7 @@ test('MS is frozen and has the documented surface', () => {
 test('DEFAULT_SETTINGS', () => {
   assert.deepEqual(j(MS.DEFAULT_SETTINGS), {
     enabled: true, mode: 'netflix', targetLang: 'zh-TW', annotateLevel: 'B1', fontScale: 1, bottomOffset: 10,
-    styles: j(MS.DEFAULT_STYLES), mergedMode: true, prefsUpdatedAt: 0
+    styles: j(MS.DEFAULT_STYLES), prefsUpdatedAt: 0
   });
 });
 
@@ -230,7 +230,7 @@ test('mergeSettings: new install', () => {
   const s = MS.mergeSettings(undefined);
   assert.equal(s.mode, 'netflix');
   assert.equal(s.targetLang, 'zh-TW'); // no navigator here: the fallback
-  assert.equal(s.mergedMode, true);
+  assert.ok(!('mergedMode' in s));
   assert.equal(s.annotateLevel, 'B1');
   assert.equal(s.prefsUpdatedAt, 0);
   assert.notEqual(s.styles, MS.DEFAULT_STYLES); // a copy, safe to mutate
@@ -238,36 +238,34 @@ test('mergeSettings: new install', () => {
   assert.equal(MS.DEFAULT_STYLES.textColor, '#ffffff');
 });
 
-test('mergeSettings: legacy object without mode gets the default mode and keeps its own mergedMode', () => {
+test('mergeSettings: legacy object without mode gets the default mode; its mergedMode is dropped', () => {
   const legacy = { enabled: true, targetLang: 'ja', fontScale: 1.2, bottomOffset: 14,
     styles: { textColor: '#ffff00' }, mergedMode: false };
   const s = MS.mergeSettings(legacy);
   assert.equal(s.mode, 'netflix');
   assert.equal(s.prefsUpdatedAt, 0);
-  assert.equal(s.mergedMode, false);
+  assert.ok(!('mergedMode' in s));
   assert.equal(s.targetLang, 'ja');
   assert.equal(s.fontScale, 1.2);
   assert.equal(s.bottomOffset, 14);
   assert.equal(s.styles.textColor, '#ffff00');
   assert.equal(s.styles.lineHeight, 1.35); // filled from defaults
   assert.equal(s.annotateLevel, 'B1');
-  assert.equal(MS.mergeSettings({ enabled: false, targetLang: 'en', mergedMode: true }).mergedMode, true);
-  // pre-merged-mode installs had no key at all: that meant "off"
-  assert.equal(MS.mergeSettings({ enabled: true, targetLang: 'en' }).mergedMode, false);
+  assert.ok(!('mergedMode' in MS.mergeSettings({ enabled: false, targetLang: 'en', mergedMode: true })));
   assert.equal(MS.mergeSettings({ enabled: false }).enabled, false);
 });
 
 test('mergeSettings: current object, validation', () => {
   const s = MS.mergeSettings({ mode: 'annotate', annotateLevel: 'C1', targetLang: 'ko', prefsUpdatedAt: 5 });
   assert.equal(s.mode, 'annotate');
-  assert.equal(s.mergedMode, true); // missing in a current-format object -> default on
+  assert.ok(!('mergedMode' in s));
   assert.equal(s.annotateLevel, 'C1');
   assert.equal(MS.mergeSettings({ mode: 'bogus' }).mode, 'netflix');
   // a null mode saved by an older build (before the default existed)
   assert.equal(MS.mergeSettings({ mode: null, targetLang: 'ko' }).mode, 'netflix');
   assert.equal(MS.mergeSettings({ mode: null, targetLang: 'ko' }).targetLang, 'ko');
   assert.equal(MS.mergeSettings({ mode: 'netflix', annotateLevel: 'Z9' }).annotateLevel, 'B1');
-  assert.equal(MS.mergeSettings({ mode: 'netflix', mergedMode: false }).mergedMode, false);
+  assert.ok(!('mergedMode' in MS.mergeSettings({ mode: 'netflix', mergedMode: false })));
 });
 
 test('reconcilePrefs', () => {
@@ -389,12 +387,12 @@ test('storedSettings: unchosen preferences stay out of storage, so the default k
   const ja = loadShared({ languages: ['ja'] });
   const fresh = ja.mergeSettings(null);
   assert.equal(fresh.targetLang, 'ja');
-  // A drag of the subtitles (or any display change) saves the whole object.
+  // Any display change saves the whole object.
   const saved = j(ja.storedSettings(Object.assign({}, fresh, { bottomOffset: 22 })));
   for (const k of ['mode', 'targetLang', 'annotateLevel']) assert.ok(!(k in saved), k);
   assert.equal(saved.bottomOffset, 22);
   assert.equal(saved.prefsUpdatedAt, 0);
-  assert.equal(saved.mergedMode, true);
+  assert.ok(!('mergedMode' in saved));
   assert.equal(fresh.targetLang, 'ja'); // the argument is left alone
   // The system language changes to Traditional Chinese: so does the default.
   const tw = loadShared({ languages: ['zh-TW'] });
@@ -402,14 +400,13 @@ test('storedSettings: unchosen preferences stay out of storage, so the default k
   assert.equal(reread.targetLang, 'zh-TW');
   assert.equal(reread.mode, 'netflix');
   assert.equal(reread.bottomOffset, 22);
-  assert.equal(reread.mergedMode, true); // a current object, not mistaken for a v1.0 one
   assert.equal(reread.prefsUpdatedAt, 0);
   // Stamped preferences are choices: stored as they are, whatever the system says later.
   const chosen = j(ja.storedSettings(Object.assign({}, fresh, { mode: 'translate', prefsUpdatedAt: 7 })));
   assert.deepEqual(j(MS.prefsOf(chosen)), { mode: 'translate', targetLang: 'ja', annotateLevel: 'B1', updatedAt: 7 });
   assert.equal(tw.mergeSettings(chosen).targetLang, 'ja');
   // A v1.0 object (no modes, no sync yet): its targetLang was the user's pick,
-  // and stays through any number of saves, still unstamped, with its own mergedMode.
+  // and stays through any number of saves, still unstamped.
   const v1 = { enabled: true, targetLang: 'ko', fontScale: 1.2, bottomOffset: 10, styles: {}, mergedMode: false };
   let s = tw.mergeSettings(v1);
   for (let i = 0; i < 2; i++) {
@@ -418,7 +415,7 @@ test('storedSettings: unchosen preferences stay out of storage, so the default k
     assert.ok(!('mode' in stored));
     s = tw.mergeSettings(stored);
     assert.equal(s.targetLang, 'ko');
-    assert.equal(s.mergedMode, false);
+    assert.ok(!('mergedMode' in s));
     assert.equal(s.prefsUpdatedAt, 0);
   }
 });

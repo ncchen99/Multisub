@@ -38,10 +38,6 @@ struct AboutSupportView: View {
         return "約 NT$\(Int(twd.rounded()))"
     }
 
-    private var summarySentence: String {
-        "自開始使用以來，MultiSub 免費 AI 已為你處理了 \(usage.totalLines.formatted()) 句字幕（\(usage.seenMovieIds.count) 部影片），累計約消耗 \(formattedUSD)（\(formattedTWD)）的 AI 費用。"
-    }
-
     var body: some View {
         Form {
             usageSection
@@ -60,58 +56,14 @@ struct AboutSupportView: View {
     // MARK: - Section 1: Free AI Usage Stats
 
     private var usageSection: some View {
-        Section("你的免費 AI 使用統計") {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(summarySentence)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                HStack(spacing: 12) {
-                    metricCard(
-                        title: "已處理字幕",
-                        value: "\(usage.totalLines.formatted())",
-                        footnote: "句"
-                    )
-                    metricCard(
-                        title: "已觀看影片",
-                        value: "\(usage.seenMovieIds.count)",
-                        footnote: "部"
-                    )
-                    metricCard(
-                        title: "累計 AI 費用",
-                        value: formattedUSD,
-                        footnote: formattedTWD
-                    )
-                }
+        Section("免費 AI 使用統計") {
+            LabeledContent("已處理字幕", value: "\(usage.totalLines.formatted()) 句")
+            LabeledContent("已觀看影片", value: "\(usage.seenMovieIds.count) 部")
+            LabeledContent("累計 AI 費用") {
+                Text("\(formattedUSD)（\(formattedTWD)）")
+                    .monospacedDigit()
             }
-            .padding(.vertical, 4)
         }
-    }
-
-    private func metricCard(title: String, value: String, footnote: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.title3.weight(.semibold).monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Text(footnote)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-        )
     }
 
     // MARK: - Section 2: Support MultiSub (Guideline 3.1.1 Compliant)
@@ -120,7 +72,7 @@ struct AboutSupportView: View {
         Section("支持 MultiSub") {
             #if !APP_STORE
             VStack(alignment: .leading, spacing: 12) {
-                Text("MultiSub 內建的免費 AI 服務由作者個人支應 API 費用。如果這個小工具對你有幫助，歡迎依心意自由贊助，幫作者分擔一點 AI 成本。")
+                Text("內建 AI 的費用由作者自己支付。覺得好用的話，歡迎贊助一點 AI 成本。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -128,10 +80,8 @@ struct AboutSupportView: View {
                 Button {
                     NSWorkspace.shared.open(AppIdentity.supportCoffeeURL)
                 } label: {
-                    HStack(spacing: 6) {
-                        Text("請作者喝杯咖啡 ☕ (Buy Me a Coffee)")
-                            .font(.subheadline.weight(.semibold))
-                    }
+                    Label("Buy Me a Coffee", systemImage: "cup.and.saucer")
+                        .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)
                 }
@@ -142,9 +92,7 @@ struct AboutSupportView: View {
             #else
             // TODO: Integrate StoreKit 2 Consumable Tip Jar Product IDs when App Store Connect Paid Apps agreement is active
             VStack(alignment: .leading, spacing: 8) {
-                Text("感謝你使用 MultiSub！")
-                    .font(.headline)
-                Text("感謝你使用 MultiSub！Mac App Store 版本未來將透過 Apple 內購提供自由打賞支持選項。")
+                Text("感謝你使用 MultiSub。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
