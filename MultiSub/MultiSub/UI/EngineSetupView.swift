@@ -176,6 +176,8 @@ struct EngineSetupView: View {
     private var statusText: String {
         guard let status else { return "檢查中…" }
         switch status.active {
+        case "hosted":
+            return "MultiSub 免費內建 AI"
         case "cloud":
             return "\(status.providerName) · \(status.model)"
         case "local":
@@ -185,6 +187,7 @@ struct EngineSetupView: View {
                 return "尚未同意傳送到 \(provider.consentRecipient)，請按「儲存並測試」"
             }
             switch status.configured {
+            case .hosted: return "MultiSub 免費內建 AI"
             case .local: return "本機模型還沒下載"
             case .cloud: return "API Key 還沒設定好"
             case .auto: return "尚未設定"

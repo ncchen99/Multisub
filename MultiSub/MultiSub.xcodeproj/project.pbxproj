@@ -47,6 +47,7 @@
 		4D58000000000000000C0102 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000C0101 /* OnboardingView.swift */; };
 		4D58000000000000000C0202 /* EngineSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000C0201 /* EngineSetupView.swift */; };
 		4D58000000000000000C0302 /* SafariSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000C0301 /* SafariSupport.swift */; };
+		4D58000000000000000C0402 /* AboutSupportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000C0401 /* AboutSupportView.swift */; };
 		4D580000000000000000AC1A /* SubtitleStylesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D580000000000000000AC0A /* SubtitleStylesView.swift */; };
 		4D580000000000000000AC1B /* CacheManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D580000000000000000AC0B /* CacheManagementView.swift */; };
 		4D580000000000000000AC1C /* VocabularyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D580000000000000000AC0C /* VocabularyView.swift */; };
@@ -76,6 +77,8 @@
 		4D58000000000000000B0703 /* Prompts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0701 /* Prompts.swift */; };
 		4D58000000000000000B0802 /* CloudLLM.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0801 /* CloudLLM.swift */; };
 		4D58000000000000000B0803 /* CloudLLM.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0801 /* CloudLLM.swift */; };
+		4D58000000000000000B0B02 /* HostedLLM.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0B01 /* HostedLLM.swift */; };
+		4D58000000000000000B0B03 /* HostedLLM.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0B01 /* HostedLLM.swift */; };
 		4D58000000000000000B0902 /* SecretStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0901 /* SecretStore.swift */; };
 		4D58000000000000000B0903 /* SecretStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0901 /* SecretStore.swift */; };
 		4D58000000000000000B0A02 /* Translator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D58000000000000000B0A01 /* Translator.swift */; };
@@ -153,6 +156,7 @@
 		4D58000000000000000C0101 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		4D58000000000000000C0201 /* EngineSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineSetupView.swift; sourceTree = "<group>"; };
 		4D58000000000000000C0301 /* SafariSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariSupport.swift; sourceTree = "<group>"; };
+		4D58000000000000000C0401 /* AboutSupportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutSupportView.swift; sourceTree = "<group>"; };
 		4D580000000000000000AC0A /* SubtitleStylesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleStylesView.swift; sourceTree = "<group>"; };
 		4D580000000000000000AC0B /* CacheManagementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CacheManagementView.swift; sourceTree = "<group>"; };
 		4D580000000000000000AC0C /* VocabularyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocabularyView.swift; sourceTree = "<group>"; };
@@ -173,6 +177,7 @@
 		4D58000000000000000B0601 /* Lexicon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Lexicon.swift; sourceTree = "<group>"; };
 		4D58000000000000000B0701 /* Prompts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Prompts.swift; sourceTree = "<group>"; };
 		4D58000000000000000B0801 /* CloudLLM.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudLLM.swift; sourceTree = "<group>"; };
+		4D58000000000000000B0B01 /* HostedLLM.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostedLLM.swift; sourceTree = "<group>"; };
 		4D58000000000000000B0901 /* SecretStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretStore.swift; sourceTree = "<group>"; };
 		4D58000000000000000B0A01 /* Translator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Translator.swift; sourceTree = "<group>"; };
 		4D58000000000000000B1101 /* shared.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = shared.js; path = ../../extension/shared.js; sourceTree = "<group>"; };
@@ -272,6 +277,7 @@
 				4D58000000000000000C0101 /* OnboardingView.swift */,
 				4D58000000000000000C0201 /* EngineSetupView.swift */,
 				4D58000000000000000C0301 /* SafariSupport.swift */,
+				4D58000000000000000C0401 /* AboutSupportView.swift */,
 				4D580000000000000000AC09 /* GeneralSettingsView.swift */,
 				4D580000000000000000AC0A /* SubtitleStylesView.swift */,
 				4D580000000000000000AC0B /* CacheManagementView.swift */,
@@ -309,6 +315,7 @@
 				4D58000000000000000B0601 /* Lexicon.swift */,
 				4D58000000000000000B0701 /* Prompts.swift */,
 				4D58000000000000000B0801 /* CloudLLM.swift */,
+				4D58000000000000000B0B01 /* HostedLLM.swift */,
 				4D58000000000000000B0901 /* SecretStore.swift */,
 				4D58000000000000000B0A01 /* Translator.swift */,
 				4D580000000000000000AF01 /* HubBridges.swift */,
@@ -500,6 +507,7 @@
 				4D58000000000000000B0602 /* Lexicon.swift in Sources */,
 				4D58000000000000000B0702 /* Prompts.swift in Sources */,
 				4D58000000000000000B0802 /* CloudLLM.swift in Sources */,
+				4D58000000000000000B0B02 /* HostedLLM.swift in Sources */,
 				4D58000000000000000B0902 /* SecretStore.swift in Sources */,
 				4D58000000000000000B0A02 /* Translator.swift in Sources */,
 				4D580000000000000000AF02 /* HubBridges.swift in Sources */,
@@ -516,6 +524,7 @@
 				4D58000000000000000C0102 /* OnboardingView.swift in Sources */,
 				4D58000000000000000C0202 /* EngineSetupView.swift in Sources */,
 				4D58000000000000000C0302 /* SafariSupport.swift in Sources */,
+				4D58000000000000000C0402 /* AboutSupportView.swift in Sources */,
 				4D580000000000000000AC19 /* GeneralSettingsView.swift in Sources */,
 				4D580000000000000000AC1A /* SubtitleStylesView.swift in Sources */,
 				4D580000000000000000AC1B /* CacheManagementView.swift in Sources */,
@@ -544,6 +553,7 @@
 				4D58000000000000000B0603 /* Lexicon.swift in Sources */,
 				4D58000000000000000B0703 /* Prompts.swift in Sources */,
 				4D58000000000000000B0803 /* CloudLLM.swift in Sources */,
+				4D58000000000000000B0B03 /* HostedLLM.swift in Sources */,
 				4D58000000000000000B0903 /* SecretStore.swift in Sources */,
 				4D58000000000000000B0A03 /* Translator.swift in Sources */,
 				4D580000000000000000AF03 /* HubBridges.swift in Sources */,

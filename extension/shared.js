@@ -157,6 +157,7 @@
     'model-not-ready': '本機模型還沒下載，請到 MultiSub App 下載',
     'auth-failed': 'API Key 無效或已過期，請到 MultiSub App 重新貼上',
     'rate-limited': 'AI 服務的額度用完或請求太頻繁，請稍後再試',
+    'quota-exceeded': '今日免費 AI 額度已用完（每日 6 集劇集或 3 部電影），明天會自動重置，或打開 MultiSub App 填入自己的 API Key 繼續使用',
     'network': '連不上 AI 服務，請檢查網路',
     'provider-error': 'AI 服務暫時出錯，請稍後再試'
   });

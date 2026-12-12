@@ -35,6 +35,23 @@ test('AI engine set up: its name, and 到 App 變更 opens the app instead of a 
   assert.equal(r.notice, '已打開 MultiSub App，設定好後回來就能用');
   const local = run(base('engine-card', { engine: Object.assign({}, engineNone, { configured: 'local', active: 'local', localModelDownloaded: true }) }));
   assert.equal(local.card.summary, '本機模型 · gemma-4-e4b-it-4bit');
+  const hosted = run(base('engine-card', {
+    engine: Object.assign({}, engineNone, { configured: 'hosted', active: 'hosted' }),
+    quota: { limit: 6, used: 1, remaining: 5, episodesLeft: 5, moviesLeft: 2 },
+    status: { onWatchPage: true, status: 'done', tracks: [], totalCues: 10, translatedCount: 10 }
+  }));
+  assert.equal(hosted.card.summaryShown, true);
+  assert.equal(hosted.card.summary, '免費 AI · 今日剩餘 5 集 / 2 部電影');
+  assert.equal(hosted.card.initialNotice, '');
+  const hostedOut = run(base('engine-card', {
+    engine: Object.assign({}, engineNone, { configured: 'hosted', active: 'hosted' }),
+    quota: { limit: 6, used: 6, remaining: 0, episodesLeft: 0, moviesLeft: 0 },
+    status: { onWatchPage: true, status: 'error', errorCode: 'quota-exceeded', tracks: [], totalCues: 10, translatedCount: 0 }
+  }));
+  assert.equal(hostedOut.card.summary, '免費 AI · 今日剩餘 0 集 / 0 部電影');
+  assert.equal(hostedOut.card.badgeShown, true);
+  assert.equal(hostedOut.card.badgeText, '今日額度已滿');
+  assert.match(hostedOut.card.initialNotice, /今日免費額度已用完/);
 });
 
 test('no AI engine yet: says why and offers the app, which may fail to open', () => {

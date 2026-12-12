@@ -113,7 +113,7 @@
   // from Netflix gets this many more tries at the full track.
   const FALLBACK_RECOVERY_MAX = 2;
   // Errors that a different engine setup can fix: retry when it changes.
-  const ENGINE_FIXABLE_CODES = new Set(['engine-not-ready', 'model-not-ready', 'auth-failed', 'native-unavailable']);
+  const ENGINE_FIXABLE_CODES = new Set(['engine-not-ready', 'model-not-ready', 'auth-failed', 'native-unavailable', 'quota-exceeded']);
   // Errors that may clear up by themselves: retry after a pause.
   const AUTO_RETRY_CODES = new Set(['rate-limited', 'network', 'provider-error', 'native-unavailable']);
 
@@ -1112,10 +1112,10 @@
     // The local model works one line at a time (and a burst of requests on
     // a cold start would each load it). The tick asks again for whatever
     // line is on screen once the one in flight returns.
-    const cloud = !!(state.engine && state.engine.active === 'cloud');
+    const cloud = !!(state.engine && (state.engine.active === 'cloud' || state.engine.active === 'hosted'));
     if (!cloud && state.fallbackInflight.size) return;
     state.fallbackInflight.add(key);
-    const msg = { type: 'line', kind: kind, text: text, targetLang: settings.targetLang };
+    const msg = { type: 'line', kind: kind, text: text, targetLang: settings.targetLang, movieId: state.urlMovieId || 'unknown' };
     if (kind === 'annotate') {
       msg.level = settings.annotateLevel;
       // Optional extra: the language Netflix's player reported, if any.

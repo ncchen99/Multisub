@@ -79,9 +79,10 @@ const GLOSSARY_MIN_PAIRS = 8; // below this, a glossary pass isn't worth the ext
 // avoids a write-ordering race between the two.
 const TITLE_META_PREFIX = 'mstitle:';
 
-// Cloud providers answer fast and in parallel; the local model runs one
-// request at a time and slows down with long prompts.
+// Hosted and cloud providers answer fast and in parallel; the local model runs
+// one request at a time and slows down with long prompts.
 const ENGINE_PROFILES = {
+  hosted: { batch: 24, workers: 4 },
   cloud: { batch: 24, workers: 3 },
   local: { batch: 12, workers: 1 }
 };
@@ -98,7 +99,7 @@ const TRANSIENT_CODES = new Set(['rate-limited', 'network', 'provider-error']);
 // whole job stops. Anything else only costs the chunk that hit it: one batch
 // that keeps failing (say, a local server whose context window is a little
 // too small for it) must not keep every later line untranslated.
-const FATAL_CODES = new Set(['auth-failed', 'engine-not-ready', 'model-not-ready', 'native-unavailable']);
+const FATAL_CODES = new Set(['auth-failed', 'engine-not-ready', 'model-not-ready', 'native-unavailable', 'quota-exceeded']);
 // ...unless chunks keep failing one after another, which means the service
 // is down rather than one batch being odd.
 const MAX_CONSECUTIVE_CHUNK_FAILURES = 3;
@@ -175,7 +176,9 @@ async function currentEngine() {
 }
 
 function profileFor(engine) {
-  return engine && engine.active === 'cloud' ? ENGINE_PROFILES.cloud : ENGINE_PROFILES.local;
+  if (engine && engine.active === 'hosted') return ENGINE_PROFILES.hosted;
+  if (engine && engine.active === 'cloud') return ENGINE_PROFILES.cloud;
+  return ENGINE_PROFILES.local;
 }
 
 function sleep(ms) {
@@ -436,8 +439,9 @@ async function runJob(job) {
     else startGlossary(job);
   }
 
+  const workerCount = Math.min(profile.workers, job.queue.length);
   const workers = [];
-  for (let i = 0; i < Math.min(profile.workers, job.queue.length); i++) workers.push(runWorker(job));
+  for (let i = 0; i < workerCount; i++) workers.push(runWorker(job));
   await Promise.all(workers);
   await flushSave(job);
   if (job.stopped()) return;
@@ -556,7 +560,8 @@ async function runChunk(job, chunk) {
     // is ready: sending both would just burn tokens for no benefit.
     const reference = !glossary && job.referenceLines ? job.referenceLines.slice(start, end) : null;
     const res = expectOk(await sendNative({
-      action: 'translate', lines: lines, targetLang: job.targetLang,
+      action: 'translate', movieId: job.movieId, totalCues: job.lines.length,
+      lines: lines, targetLang: job.targetLang,
       reference: reference, glossary: glossary
     }));
     if (!Array.isArray(res.translations)) throw nativeError('provider-error', 'reply has no translations');
@@ -574,6 +579,8 @@ async function runChunk(job, chunk) {
   } else {
     const res = expectOk(await sendNative({
       action: 'annotate',
+      movieId: job.movieId,
+      totalCues: job.lines.length,
       lines: lines,
       // Two read-only lines before the chunk, so a chunk boundary never
       // strands a pronoun or a sentence split across cues.
@@ -663,7 +670,13 @@ async function resolveGlossary(movieId, targetLang, sourceLang, lines, reference
     if (stale()) return null;
     const segment = pairs.slice(i, i + GLOSSARY_SEGMENT_SIZE);
     try {
-      const res = await sendNative({ action: 'extract-glossary', pairs: segment, targetLang: targetLang });
+      const res = await sendNative({
+        action: 'extract-glossary',
+        movieId: movieId,
+        totalCues: lines.length,
+        pairs: segment,
+        targetLang: targetLang
+      });
       if (res && res.ok === true && res.glossary && typeof res.glossary === 'object') {
         for (const term of Object.keys(res.glossary)) {
           const translation = res.glossary[term];
@@ -745,11 +758,13 @@ async function runLine(conn, msg, kind, text, targetLang, level, cacheId) {
   try {
     let result;
     if (kind === 'translate') {
-      const res = expectOk(await sendNative({ action: 'translate', lines: [text], targetLang: targetLang }));
+      const res = expectOk(await sendNative({
+        action: 'translate', movieId: msg.movieId || 'unknown', lines: [text], targetLang: targetLang
+      }));
       result = Array.isArray(res.translations) && res.translations[0] != null ? String(res.translations[0]) : '';
     } else {
       const res = expectOk(await sendNative({
-        action: 'annotate', lines: [text], context: [], reference: [null],
+        action: 'annotate', movieId: msg.movieId || 'unknown', lines: [text], context: [], reference: [null],
         // `sourceLang` is an optional extra on the 'line' message: the DOM
         // fallback only knows the language Netflix's player reported, if any.
         sourceLang: String(msg.sourceLang || ''), targetLang: targetLang, level: level
@@ -1006,7 +1021,10 @@ async function organizeVocab(payload) {
 // only (see ARCHITECTURE §3), and the native side has no action for it.
 const NATIVE_FORWARD = {
   'set-prefs': ['prefs'],
-  'vocab-status': ['movieId']
+  'vocab-status': ['movieId'],
+  'hosted-refresh-quota': [],
+  'hosted-usage': [],
+  'engine-use-hosted': []
 };
 
 function reply(sendResponse, promise) {

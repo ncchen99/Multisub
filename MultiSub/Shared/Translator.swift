@@ -42,11 +42,13 @@ enum TranslatorError: LocalizedError, Equatable {
 
 /// Where a request will run, decided fresh from config.json each time.
 enum ResolvedEngine: Sendable {
+    case hosted
     case local(modelID: String)
     case cloud(CloudLLMClient)
 
     var kind: String {
         switch self {
+        case .hosted: return "hosted"
         case .local: return "local"
         case .cloud: return "cloud"
         }
@@ -56,7 +58,7 @@ enum ResolvedEngine: Sendable {
 /// Snapshot of the engine settings for `ping` / the popup / the app.
 struct EngineStatus: Sendable, Equatable {
     var configured: EngineKind
-    /// "local" | "cloud", or nil when nothing can run.
+    /// "hosted" | "local" | "cloud", or nil when nothing can run.
     var active: String?
     var provider: CloudProvider
     var providerName: String
@@ -124,17 +126,20 @@ actor Translator {
 
     // MARK: - Engine selection
 
-    /// auto: cloud if a key is saved for the selected provider (a custom
-    /// server needs a base URL and a model instead; its key is optional),
-    /// else the local model if it's downloaded, else not ready.
-    /// local / cloud: that engine or an error saying what's missing.
+    /// auto: cloud if a consented key is saved for the selected provider (a
+    /// custom server needs a base URL and a model instead; its key is
+    /// optional), else the local model if it's downloaded, else MultiSub's
+    /// built-in free hosted AI.
+    /// hosted / local / cloud: that engine or an error saying what's missing.
     ///
     /// Cloud also needs the user's recorded consent for that provider, and
     /// for a custom server for its address (`MultiSubConfig.cloudConsent`):
     /// without it no subtitle text may leave the Mac, so the provider counts
-    /// as not ready, and auto falls through to the local model.
+    /// as not ready, and auto falls through to local or hosted.
     static func resolveEngine(config: MultiSubConfig) throws -> ResolvedEngine {
         switch config.engine {
+        case .hosted:
+            return .hosted
         case .local:
             guard isModelDownloaded(config.modelID) else { throw TranslatorError.modelNotDownloaded }
             return .local(modelID: config.modelID)
@@ -144,7 +149,7 @@ actor Translator {
         case .auto:
             if let client = consentedCloudClient(config: config) { return .cloud(client) }
             if isModelDownloaded(config.modelID) { return .local(modelID: config.modelID) }
-            throw TranslatorError.engineNotReady
+            return .hosted
         }
     }
 
@@ -356,6 +361,8 @@ actor Translator {
     private func generate(_ engine: ResolvedEngine, system: String, prompt: String,
                           maxTokens: Int = 2048) async throws -> String {
         switch engine {
+        case .hosted:
+            throw HostedLLMError.badResponse("不支援直接呼叫通用生成。")
         case .local(let modelID):
             try await loadModel(modelID: modelID, allowDownload: false)
             defer { markUsed() }
@@ -405,11 +412,23 @@ actor Translator {
     /// blank the other 23; a refused line comes back as "" and only that
     /// line. Other errors still throw.
     func translate(lines: [String], targetLang: String, reference: [String?]? = nil,
-                   glossary: [String: String]? = nil) async throws -> [String] {
+                   glossary: [String: String]? = nil, movieId: String? = nil,
+                   totalCues: Int? = nil) async throws -> [String] {
         guard !lines.isEmpty else { return [] }
         activeRequests += 1
         defer { activeRequests -= 1 }
         let engine = try await prepareEngine()
+        if case .hosted = engine {
+            return try await HostedLLM.shared.translateLines(
+                movieId: movieId ?? "unknown",
+                totalCues: totalCues,
+                isMovie: nil,
+                lines: lines,
+                targetLang: targetLang,
+                reference: reference,
+                glossary: glossary
+            )
+        }
         return try await translate(engine, lines: lines, targetLang: targetLang,
                                    reference: reference, glossary: glossary)
     }
@@ -466,12 +485,16 @@ actor Translator {
     /// Runs one fixed sentence through the current engine so settings can
     /// show that it works and how fast it answers. The local engine's first
     /// call includes loading the model.
-    func testEngine() async throws -> (latencyMs: Int, sample: String) {
+    func testEngine(targetLang: String = "zh-TW") async throws -> (latencyMs: Int, sample: String) {
         activeRequests += 1
         defer { activeRequests -= 1 }
         let start = Date()
         let engine = try await prepareEngine()
-        return try await runTest(engine, start: start)
+        if case .hosted = engine {
+            let result = try await HostedLLM.shared.testEngine(targetLang: targetLang)
+            return (result.latencyMs, result.sample)
+        }
+        return try await runTest(engine, start: start, targetLang: targetLang)
     }
 
     /// Tests settings that aren't saved yet (`client` built from what the
@@ -479,7 +502,7 @@ actor Translator {
     /// Only the fixed English test sentence is sent, never subtitle text,
     /// which is why this doesn't need the user's cloud consent.
     func testEngine(client: CloudLLMClient) async throws -> (latencyMs: Int, sample: String) {
-        try await runTest(.cloud(client), start: Date())
+        try await runTest(.cloud(client), start: Date(), targetLang: "zh-TW")
     }
 
     /// Same as `Translator.shared.testEngine(client:)`.
@@ -489,8 +512,8 @@ actor Translator {
 
     /// Unlike `translate`, a refusal or an empty answer fails the test: an
     /// engine that can't translate the test sentence isn't ready.
-    private func runTest(_ engine: ResolvedEngine, start: Date) async throws -> (latencyMs: Int, sample: String) {
-        let language = LanguageNames.name(for: "zh-TW")
+    private func runTest(_ engine: ResolvedEngine, start: Date, targetLang: String) async throws -> (latencyMs: Int, sample: String) {
+        let language = LanguageNames.name(for: targetLang)
         let out = try await generate(engine, system: Prompts.systemPrompt(language: language),
                                      prompt: Prompts.singlePrompt(Self.testSentence, language: language,
                                                                   reference: nil, glossaryBlock: nil))
@@ -509,11 +532,21 @@ actor Translator {
     /// wording used in the official translation. Meant to be called on
     /// chunks of an episode's aligned pairs; results are merged and cached
     /// by the caller.
-    func extractGlossary(pairs: [(source: String, reference: String)], targetLang: String) async throws -> [String: String] {
+    func extractGlossary(pairs: [(source: String, reference: String)], targetLang: String,
+                         movieId: String? = nil, totalCues: Int? = nil) async throws -> [String: String] {
         guard !pairs.isEmpty else { return [:] }
         activeRequests += 1
         defer { activeRequests -= 1 }
         let engine = try await prepareEngine()
+        if case .hosted = engine {
+            return try await HostedLLM.shared.extractGlossary(
+                movieId: movieId ?? "unknown",
+                totalCues: totalCues,
+                isMovie: nil,
+                pairs: pairs,
+                targetLang: targetLang
+            )
+        }
 
         let language = LanguageNames.name(for: targetLang)
         do {
@@ -546,7 +579,8 @@ actor Translator {
     /// annotations" for the chunk, without a retry that would be refused
     /// the same way. Engine, network and other provider errors still throw.
     func annotate(lines: [String], context: [String], reference: [String?],
-                  sourceLang: String, targetLang: String, level: String) async throws -> [[Annotation]] {
+                  sourceLang: String, targetLang: String, level: String,
+                  movieId: String? = nil, totalCues: Int? = nil) async throws -> [[Annotation]] {
         guard !lines.isEmpty else { return [] }
         activeRequests += 1
         defer { activeRequests -= 1 }
@@ -556,6 +590,21 @@ actor Translator {
         let candidates: [[String]]? = LanguageNames.isEnglish(sourceLang)
             ? lines.map { Lexicon.candidates(in: $0, learnerLevel: level) }
             : nil
+        if case .hosted = engine {
+            let raw = try await HostedLLM.shared.annotateLines(
+                movieId: movieId ?? "unknown",
+                totalCues: totalCues,
+                isMovie: nil,
+                lines: lines,
+                context: context,
+                reference: ref,
+                candidates: candidates,
+                sourceLang: sourceLang,
+                targetLang: targetLang,
+                level: level
+            )
+            return Prompts.validateAnnotations(raw, lines: lines, targetLang: targetLang)
+        }
         // Netflix track codes can be regional ("en-GB"); the prompt wants a name.
         // The DOM fallback may not know the track language at all.
         let sourceLanguage: String
@@ -607,6 +656,7 @@ actor Translator {
     /// throws right away, and an episode where every segment failed throws
     /// the last error, so the UI can say what went wrong.
     func extractVocabulary(lines: [String], targetLang: String,
+                           movieId: String? = nil, totalCues: Int? = nil,
                            progress: (@Sendable (_ done: Int, _ total: Int) -> Void)? = nil) async throws -> [VocabWord] {
         guard !lines.isEmpty else { return [] }
         // This can run for many segments over a long stretch of wall time
@@ -623,31 +673,10 @@ actor Translator {
         }
         progress?(0, segments.count)
 
-        // Dedup by lemma, first occurrence wins. An earlier design copied the
-        // glossary's cross-segment vote-tallying scheme (require >=2 segments
-        // to agree on the exact same output before trusting a lemma),
-        // reasoning that it was the same "model cross-wires fields in a
-        // multi-item response" risk as glossary extraction. Real-episode
-        // testing showed that assumption was wrong: unlike glossary's target
-        // value (an official translation string, which the model tends to
-        // reproduce identically whenever it's copying the same source text),
-        // a word's `definitionEn`/`translation`/`example` are freely
-        // generated prose that differs between calls even for the same
-        // lemma — so two segments essentially never produce byte-identical
-        // output, votes never reached 2, and every lemma in a real
-        // multi-segment episode got silently dropped (verified: a full
-        // episode produced 0 words, while a single-segment test batch
-        // — which bypassed the vote requirement entirely — worked fine,
-        // which is what hid this until real usage). The actual
-        // within-a-single-response cross-wiring risk (one JSON array
-        // attaching word A's definition to word B) is still a known,
-        // accepted risk here — lower-stakes than glossary's proper-noun
-        // mistranslation (a wrong definition on one vocab-list entry vs. a
-        // wrong name baked across a whole episode's subtitles), and without
-        // a cheap mitigation for free-generated text the way tallying was
-        // for glossary's narrow string-matching case.
         var seen: [String: RawVocabEntry] = [:]
         var lastError: Error?
+        let safeMovieId = HostedLLM.sanitizeMovieId(movieId)
+        let effectiveTotalCues = totalCues ?? lines.count
 
         for (index, segment) in segments.enumerated() {
             // Refresh the idle clock on every segment, not just once at the
@@ -656,7 +685,22 @@ actor Translator {
             markUsed()
             let entries: [RawVocabEntry]
             do {
-                entries = try await extractVocabSegment(engine, lines: segment, language: language)
+                if case .hosted = engine {
+                    entries = try await HostedLLM.shared.extractVocabSegment(
+                        movieId: safeMovieId,
+                        totalCues: effectiveTotalCues,
+                        isMovie: nil,
+                        lines: segment,
+                        targetLang: targetLang
+                    )
+                } else {
+                    entries = try await extractVocabSegment(engine, lines: segment, language: language)
+                }
+            } catch let error as HostedLLMError {
+                if case .quotaExceeded = error { throw error }
+                if case .authFailed = error { throw error }
+                lastError = error
+                entries = []
             } catch let error as CloudLLMError {
                 // A rejected key fails every segment the same way: stop now
                 // and say so, instead of an empty word list.

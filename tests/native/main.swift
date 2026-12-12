@@ -557,5 +557,96 @@ test("legacy \"custom\" consent: dropped without a usable address, never over a 
     try expect(try decodeConfig("{}").cloudConsent, [:], "no consent at all")
 }
 
+// MARK: - HostedLLM / HostedQuota / HostedUsageStats / EngineKind.hosted
+
+test("EngineKind.hosted encodes and decodes cleanly alongside existing configs") {
+    let config = try decodeConfig("""
+        {"engine": "hosted"}
+        """)
+    try expect(config.engine, .hosted)
+    let encoded = try JSONEncoder().encode(config)
+    let reread = try JSONDecoder().decode(MultiSubConfig.self, from: encoded)
+    try expect(reread.engine, .hosted)
+    try expect(try decodeConfig("{}").engine, .auto, "default engine remains .auto (which falls back to hosted)")
+}
+
+test("HostedLLM.deviceHash returns deterministic 64-char lowercase hex SHA-256") {
+    let h1 = HostedLLM.deviceHash()
+    let h2 = HostedLLM.deviceHash()
+    try expect(h1, h2, "deterministic")
+    try expect(h1.count, 64, "64 hex chars")
+    let validHex = h1.unicodeScalars.allSatisfy { scalar in
+        (scalar.value >= 0x30 && scalar.value <= 0x39) || (scalar.value >= 0x61 && scalar.value <= 0x66)
+    }
+    try expect(validHex, true, "lowercase hex only: \(h1)")
+}
+
+test("HostedLLM.sanitizeMovieId enforces /^[A-Za-z0-9_-]{1,64}$/ with unknown fallback") {
+    try expect(HostedLLM.sanitizeMovieId("81234567"), "81234567")
+    try expect(HostedLLM.sanitizeMovieId("ep_01-partA"), "ep_01-partA")
+    try expect(HostedLLM.sanitizeMovieId("ep/01?foo=bar"), "ep01foobar")
+    try expect(HostedLLM.sanitizeMovieId(nil), "unknown")
+    try expect(HostedLLM.sanitizeMovieId(""), "unknown")
+    try expect(HostedLLM.sanitizeMovieId("///..."), "unknown")
+    let long = String(repeating: "a", count: 80)
+    try expect(HostedLLM.sanitizeMovieId(long).count, 64)
+}
+
+test("HostedQuota decodes full & partial payloads and exposes plist dictionary") {
+    let fullJSON = """
+        {"scope":"daily","day":"2026-12-12","limit":6,"used":2,"remaining":4,"episodeCost":1,"movieCost":2,"episodesLeft":4,"moviesLeft":2,"resetAt":"2026-12-13T00:00:00Z","limitedBy":"device"}
+        """
+    let q = try JSONDecoder().decode(HostedQuota.self, from: Data(fullJSON.utf8))
+    try expect(q.limit, 6)
+    try expect(q.used, 2)
+    try expect(q.remaining, 4)
+    try expect(q.episodesLeft, 4)
+    try expect(q.moviesLeft, 2)
+    try expect(q.limitedBy, "device")
+    try expect(q.dictionary["remaining"] as? Int, 4)
+    try expect(q.dictionary["episodesLeft"] as? Int, 4)
+    try expect(q.dictionary["moviesLeft"] as? Int, 2)
+
+    let partial = try JSONDecoder().decode(HostedQuota.self, from: Data("{\"limit\":6,\"used\":1}".utf8))
+    try expect(partial.remaining, 5)
+    try expect(partial.episodesLeft, 5)
+    try expect(partial.moviesLeft, 2)
+}
+
+test("HostedUsageStats & HostedState round-trip cleanly with partial defaults") {
+    var usage = HostedUsageStats()
+    usage.firstUsedAt = 1700000000000
+    usage.totalLines = 420
+    usage.totalRequests = 18
+    usage.totalInputTokens = 12000
+    usage.totalOutputTokens = 6500
+    usage.totalCostUsd = 0.0123
+    usage.seenMovieIds = ["81001", "81002"]
+
+    let state = HostedState(deviceHash: String(repeating: "a", count: 64), token: "tok", lastQuota: HostedQuota(), usage: usage)
+    let data = try JSONEncoder().encode(state)
+    let reread = try JSONDecoder().decode(HostedState.self, from: data)
+    try expect(reread, state)
+    try expect(reread.usage.dictionary["totalLines"] as? Int, 420)
+    try expect((reread.usage.dictionary["seenMovieIds"] as? [String])?.count, 2)
+
+    let emptyUsage = try JSONDecoder().decode(HostedUsageStats.self, from: Data("{}".utf8))
+    try expect(emptyUsage.totalLines, 0)
+    try expect(emptyUsage.totalCostUsd, 0)
+    try expect(emptyUsage.seenMovieIds, [])
+}
+
+test("HostedLLMError maps stable error codes and preserves quota on quotaExceeded") {
+    let q = HostedQuota(limit: 6, used: 6, remaining: 0, episodesLeft: 0, moviesLeft: 0)
+    let err = HostedLLMError.quotaExceeded(detail: "limit hit", quota: q)
+    try expect(err.code, "quota-exceeded")
+    try expect(err.quota, q)
+    try expect(err.message, "limit hit")
+    try expect(HostedLLMError.rateLimited("slow").code, "rate-limited")
+    try expect(HostedLLMError.authFailed("bad").code, "auth-failed")
+    try expect(HostedLLMError.network("net").code, "network")
+    try expect(HostedLLMError.provider(502, "err").code, "provider-error")
+}
+
 print("RESULT {\"passed\":\(passed),\"failed\":\(failed)}")
 exit(failed == 0 ? 0 : 1)

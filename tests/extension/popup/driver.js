@@ -69,7 +69,10 @@
       await sleep(100);
       const card = { summaryShown: visible('engineSummary'), summary: $('engineSummaryText').textContent,
         change: $('engineChange').textContent, setupShown: visible('engineSetup'), setupText: $('engineSetupText').textContent,
-        openLabel: $('engineOpenApp').textContent, formFields: ['engineForm', 'apiKey', 'provider', 'model'].filter((id) => $(id)) };
+        openLabel: $('engineOpenApp').textContent, formFields: ['engineForm', 'apiKey', 'provider', 'model'].filter((id) => $(id)),
+        initialNotice: visible('engineNotice') ? $('engineNotice').textContent : '',
+        initialNoticeCls: $('engineNotice').className,
+        badgeShown: visible('headerBadge'), badgeText: $('headerBadge').textContent };
       $(card.summaryShown ? 'engineChange' : 'engineOpenApp').click();
       await sleep(100);
       return { card, sent: window.__log.filter((m) => m.type === 'open-app'), notice: visible('engineNotice') && $('engineNotice').textContent,

@@ -603,7 +603,7 @@ async function test(name, fn) {
     t.timedtext.appendChild(span);
     await sleep(150);
     const line = t.port().posted.find((m) => m.type === 'line');
-    assert.deepEqual(line, { type: 'line', kind: 'annotate', text: 'He was adamant.', targetLang: 'zh-TW', level: 'B1', sourceLang: 'en' });
+    assert.deepEqual(line, { type: 'line', kind: 'annotate', text: 'He was adamant.', targetLang: 'zh-TW', level: 'B1', sourceLang: 'en', movieId: '81' });
     t.port().onMessage.fire({ type: 'line-result', kind: 'annotate', text: 'He was adamant.', result: [{ term: 'adamant', gloss: '堅決' }] });
     await sleep(150);
     assert.equal(t.overlayText().querySelector('.ms-gloss').textContent, '堅決');

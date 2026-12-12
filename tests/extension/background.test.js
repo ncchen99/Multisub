@@ -330,7 +330,7 @@ async function test(name, fn) {
     assert.deepEqual(c.posted.find((m) => m.kind === 'translate'), { type: 'line-result', kind: 'translate', text: 'Hello', result: '你好' });
     assert.deepEqual(c.posted.find((m) => m.kind === 'annotate').result, [{ term: 'adamant', gloss: '堅決' }]);
     const annCall = bg.calls.find((m) => m.action === 'annotate');
-    assert.deepEqual(annCall, { action: 'annotate', lines: ['He was adamant.'], context: [], reference: [null], sourceLang: 'en', targetLang: 'zh-TW', level: 'B1' });
+    assert.deepEqual(annCall, { action: 'annotate', movieId: 'unknown', lines: ['He was adamant.'], context: [], reference: [null], sourceLang: 'en', targetLang: 'zh-TW', level: 'B1' });
     c.send({ type: 'line', kind: 'translate', text: 'Hello', targetLang: 'zh-TW' });
     await sleep(20);
     assert.equal(bg.calls.filter((m) => m.action === 'translate').length, 1);
@@ -692,6 +692,43 @@ async function test(name, fn) {
     c.send({ type: 'line', kind: 'translate', text: 'blocked', targetLang: 'zh-TW' });
     await sleep(40);
     assert.equal(bg.calls.filter((m) => m.action === 'translate' && m.lines[0] === 'blocked').length, 2, "'' is not kept in the line cache");
+  });
+
+  await test('hosted engine profile (4 workers, 24-line batches), movieId/totalCues, and quota-exceeded fatal stop', async () => {
+    let inflight = 0, peak = 0;
+    const hosted = Object.assign(engine('hosted'), { active: 'hosted' });
+    const bg = boot(async (msg) => {
+      if (msg.action === 'ping') return { ok: true, engine: hosted, prefs: null };
+      if (msg.action === 'translate') {
+        inflight++; peak = Math.max(peak, inflight);
+        await sleep(20);
+        inflight--;
+        return { ok: true, translations: msg.lines.map((l) => 'H(' + l + ')') };
+      }
+      return { ok: false };
+    });
+    const c = bg.connect();
+    c.send({ type: 'job', kind: 'translate', movieId: '777', sourceLang: 'en', targetLang: 'zh-TW',
+      lines: lines(96), referenceLines: null, starts: starts(96), startIndex: 0 });
+    await c.waitFor((m) => m.type === 'done', 5000);
+    const trCalls = bg.calls.filter((m) => m.action === 'translate');
+    assert.equal(trCalls.length, 4);
+    assert.ok(trCalls.every((m) => m.movieId === '777' && m.totalCues === 96 && m.lines.length === 24));
+    assert.equal(peak, 4, 'hosted profile runs 4 concurrent workers');
+
+    // quota-exceeded is fatal: stops immediately with no retries
+    let qCalls = 0;
+    const bgQuota = boot(async (msg) => {
+      if (msg.action === 'ping') return { ok: true, engine: hosted, prefs: null };
+      if (msg.action === 'translate') { qCalls++; return { ok: false, error: 'quota-exceeded', detail: '今日額度已滿' }; }
+      return { ok: false };
+    });
+    const cq = bgQuota.connect();
+    cq.send({ type: 'job', kind: 'translate', movieId: '778', sourceLang: 'en', targetLang: 'zh-TW',
+      lines: lines(24), referenceLines: null, starts: starts(24), startIndex: 0 });
+    const err = await cq.waitFor((m) => m.type === 'error', 3000);
+    assert.equal(err.code, 'quota-exceeded');
+    assert.equal(qCalls, 1, 'quota-exceeded must not retry');
   });
 
   await test('boot diagnostics: with shared.js missing, the popup learns why instead of getting no answer', async () => {

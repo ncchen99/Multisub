@@ -53,6 +53,12 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
                 reply = await handleSaveTranscript(message)
             case "vocab-status":
                 reply = handleVocabStatus(message)
+            case "hosted-refresh-quota":
+                reply = await handleHostedRefreshQuota()
+            case "hosted-usage":
+                reply = handleHostedUsage()
+            case "engine-use-hosted":
+                reply = await handleUseHostedEngine()
             default:
                 reply = ["ok": false, "error": "unknown-action"]
             }
@@ -106,7 +112,18 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             // picks up app-side edits without a dedicated round trip.
             "styles": Self.jsonDict(config.styles),
             "engine": engine.dictionary,
+            "engineKind": engine.active ?? "",
+            "hostedUsage": HostedLLM.readUsage().dictionary,
         ]
+        if engine.active == "hosted" {
+            if let cached = HostedLLM.readCachedQuota() {
+                reply["quota"] = cached.dictionary
+            } else if let fresh = try? await HostedLLM.shared.fetchQuota(timeout: 2.0) {
+                reply["quota"] = fresh.dictionary
+            }
+        } else if let cached = HostedLLM.readCachedQuota() {
+            reply["quota"] = cached.dictionary
+        }
         // Left out until either side has set a preference.
         if let prefs = config.prefs { reply["prefs"] = Self.prefsDict(prefs) }
         // The reverse direction — a delete the app queued since our last
@@ -131,10 +148,15 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         let reference: [String?]? = (message["reference"] as? [Any])?.map { $0 as? String }
         // Episode-wide term glossary, takes precedence over `reference`.
         let glossary = message["glossary"] as? [String: String]
+        let movieId = message["movieId"] as? String
+        let totalCues = (message["totalCues"] as? NSNumber)?.intValue
         do {
             let translations = try await Translator.shared.translate(
-                lines: lines, targetLang: targetLang, reference: reference, glossary: glossary)
-            return ["ok": true, "translations": translations]
+                lines: lines, targetLang: targetLang, reference: reference, glossary: glossary,
+                movieId: movieId, totalCues: totalCues)
+            var reply: [String: Any] = ["ok": true, "translations": translations]
+            if let quota = HostedLLM.readCachedQuota() { reply["quota"] = quota.dictionary }
+            return reply
         } catch {
             return Self.errorReply(error, action: "translate")
         }
@@ -150,9 +172,14 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         }
         guard !pairs.isEmpty else { return ["ok": false, "error": "bad-request"] }
         let targetLang = message["targetLang"] as? String ?? "zh-TW"
+        let movieId = message["movieId"] as? String
+        let totalCues = (message["totalCues"] as? NSNumber)?.intValue
         do {
-            let glossary = try await Translator.shared.extractGlossary(pairs: pairs, targetLang: targetLang)
-            return ["ok": true, "glossary": glossary]
+            let glossary = try await Translator.shared.extractGlossary(
+                pairs: pairs, targetLang: targetLang, movieId: movieId, totalCues: totalCues)
+            var reply: [String: Any] = ["ok": true, "glossary": glossary]
+            if let quota = HostedLLM.readCachedQuota() { reply["quota"] = quota.dictionary }
+            return reply
         } catch {
             return Self.errorReply(error, action: "extract-glossary")
         }
@@ -167,12 +194,19 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         let sourceLang = message["sourceLang"] as? String ?? "en"
         let targetLang = message["targetLang"] as? String ?? "zh-TW"
         let level = message["level"] as? String ?? "B1"
+        let movieId = message["movieId"] as? String
+        let totalCues = (message["totalCues"] as? NSNumber)?.intValue
         do {
             let annotations = try await Translator.shared.annotate(
                 lines: lines, context: context, reference: reference,
-                sourceLang: sourceLang, targetLang: targetLang, level: level)
-            return ["ok": true,
-                    "annotations": annotations.map { $0.map { ["term": $0.term, "gloss": $0.gloss] } }]
+                sourceLang: sourceLang, targetLang: targetLang, level: level,
+                movieId: movieId, totalCues: totalCues)
+            var reply: [String: Any] = [
+                "ok": true,
+                "annotations": annotations.map { $0.map { ["term": $0.term, "gloss": $0.gloss] } }
+            ]
+            if let quota = HostedLLM.readCachedQuota() { reply["quota"] = quota.dictionary }
+            return reply
         } catch {
             return Self.errorReply(error, action: "annotate")
         }
@@ -329,6 +363,46 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         return reply
     }
 
+    // MARK: - Hosted AI
+
+    private func handleHostedRefreshQuota() async -> [String: Any] {
+        do {
+            let quota = try await HostedLLM.shared.fetchQuota()
+            return [
+                "ok": true,
+                "quota": quota.dictionary,
+                "usage": HostedLLM.readUsage().dictionary,
+            ]
+        } catch {
+            return Self.errorReply(error, action: "hosted-refresh-quota")
+        }
+    }
+
+    private func handleHostedUsage() -> [String: Any] {
+        var reply: [String: Any] = [
+            "ok": true,
+            "usage": HostedLLM.readUsage().dictionary,
+        ]
+        if let quota = HostedLLM.readCachedQuota() {
+            reply["quota"] = quota.dictionary
+        }
+        return reply
+    }
+
+    private func handleUseHostedEngine() async -> [String: Any] {
+        let config = MultiSubConfig.update { $0.engine = .hosted }
+        let engine = await Translator.engineStatus(config: config)
+        var reply: [String: Any] = [
+            "ok": true,
+            "engine": engine.dictionary,
+            "engineKind": engine.active ?? "hosted",
+        ]
+        if let quota = HostedLLM.readCachedQuota() {
+            reply["quota"] = quota.dictionary
+        }
+        return reply
+    }
+
     // MARK: - Helpers
 
     /// `{ok:false, error:<code>, detail:<message>}` with the codes the
@@ -337,6 +411,12 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     private static func errorReply(_ error: Error, action: String) -> [String: Any] {
         if let error = error as? TranslatorError {
             return ["ok": false, "error": error.code, "detail": error.localizedDescription]
+        }
+        if let error = error as? HostedLLMError {
+            logger.error("\(action, privacy: .public) hosted failed: \(error.code, privacy: .public)")
+            var reply: [String: Any] = ["ok": false, "error": error.code, "detail": error.message]
+            if let quota = error.quota { reply["quota"] = quota.dictionary }
+            return reply
         }
         if let error = error as? CloudLLMError {
             logger.error("\(action, privacy: .public) failed: \(error.code, privacy: .public)")

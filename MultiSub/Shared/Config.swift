@@ -56,9 +56,11 @@ struct SubtitleStyle: Codable, Equatable {
 
 /// Which AI engine runs translation and annotation.
 enum EngineKind: String, Codable, CaseIterable, Sendable {
-    /// Cloud if a key is saved for the selected provider, else the local
-    /// model if it's downloaded, else not ready.
+    /// Cloud if a consented key is saved for the selected provider, else the
+    /// local model if it's downloaded, else MultiSub's built-in free hosted AI.
     case auto
+    /// MultiSub's built-in free hosted AI service.
+    case hosted
     /// MLX + Gemma on this Mac.
     case local
     /// The user's own API key (BYOK).

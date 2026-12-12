@@ -1,49 +1,50 @@
 # MultiSub 隱私權政策
 
-最後更新：2026 年 11 月 17 日
+最後更新：2026 年 12 月 12 日
 
-MultiSub 是 macOS 上的 Safari 延伸功能，在 Netflix 顯示雙語字幕。這份文件說明 MultiSub 會處理哪些資料、資料會送到哪裡。
+MultiSub 是 macOS 上的 Safari 延伸功能，在 Netflix 顯示雙語字幕與生字標註。這份文件說明 MultiSub 會處理哪些資料、資料會送到哪裡，以及你的選擇。
 
 ## 一句話版本
 
-MultiSub 沒有帳號、沒有分析工具、也沒有開發者自己的伺服器。開發者收不到你的任何資料。只有在你自己選擇「雲端 AI」並填入自己的 API Key 時，字幕文字才會從你的 Mac 直接送到你選的 AI 服務。
+MultiSub 沒有帳號、沒有廣告，也沒有第三方分析追蹤。預設開啟的「MultiSub 免費內建 AI」僅會將你正在觀看影片的字幕文字與一組不可逆的裝置雜湊值送往 MultiSub API 伺服器（`multisub-api.ncchen99.workers.dev`）以進行即時翻譯與每日額度控管，不會要求登入，也不會收集你的個人身分資料。如果你希望完全離線，或直接連線至自己的 AI 服務，可隨時在 App 切換為「本機模型（MLX）」或自備 API Key（BYOK）。
 
 ## 會處理的資料
 
-**Netflix 字幕文字。** 延伸功能讀取你正在看的影片的字幕，用來顯示雙語字幕、標註生字。按「整理本集單字」時，也會把這一集的英文字幕交給 MultiSub App 整理成生詞本。字幕只在你的 Mac 上處理，下面「雲端 AI」的情況除外。
+**Netflix 字幕文字。** 延伸功能讀取你正在看的影片字幕，用來顯示雙語字幕或標註生字。按「整理本集單字」時，會將該集的英文字幕交給 MultiSub App 整理成生詞本。
 
-**設定與快取。** 字幕模式、語言、字幕樣式、翻譯結果的快取（會記下影集和集數名稱）和生詞本，都存在你的 Mac 上（Safari 延伸功能的儲存空間與 App 的共享資料夾）。按「整理本集單字」時，這一集的英文字幕會先暫存在共享資料夾，整理完就刪除。整理失敗的話會留著讓你按「重試」，按「移除」或超過一天後就會刪掉。
+**免費內建 AI 的裝置雜湊值（Quota ID）。** 為了維持每日免費額度公平運作（每日 6 集影集或 3 部電影），MultiSub 會在本機以單向 SHA-256 雜湊演算法對 macOS 硬體識別碼（`IOPlatformUUID`）加上固定前綴後產生 64 字元的匿名雜湊值（無法回推原始硬體資訊或個人身分），用來向 `multisub-api.ncchen99.workers.dev` 註冊簽章憑證並計算每日額度。累計字幕句數與預估 API 費用統計僅儲存在你的 Mac 共享資料夾（`hosted-state.json`）供你在「關於與支持」頁面檢視。
 
-翻譯快取在 App 的「快取管理」刪除，生詞本在「生詞本」刪除，本機模型在「一般設定」刪除，API Key 在 AI 引擎設定按「移除」。macOS 刪除 App 時，不會一併清掉共享資料夾和鑰匙圈裡的 API Key，想完全清除，請先在 App 裡刪掉這些資料再刪除 App。
+**設定與快取。** 字幕模式、語言、字幕樣式、翻譯結果快取（包含影集和集數名稱）和生詞本，都存在你的 Mac 上（Safari 延伸功能的儲存空間與 App 共享資料夾）。按「整理本集單字」時，該集英文字幕會暫存在共享資料夾，整理完成後刪除；失敗時會暫留供重試，按「移除」或超過一天後刪除。
 
-**API Key。** 如果你使用雲端 AI，API Key 在 MultiSub App 裡輸入，存在 macOS 鑰匙圈，只會附在送往你選的 AI 服務的請求裡。Netflix 網頁拿不到，也不會送到開發者手上。按「儲存並測試」後，測試成功才會存進鑰匙圈。（自行從原始碼建置、而且簽章時沒有鑰匙圈權限的版本，會改存在只有 MultiSub 能讀取的共享資料夾。App Store 版一律使用鑰匙圈。）
+翻譯快取可在 App「一般設定 › 進階：快取與維護」刪除，生詞本可在「生詞本」刪除，本機模型與 API Key 可在「一般設定 › 進階：自備 API Key 或本機模型」移除。macOS 刪除 App 時不會自動清除共享資料夾與鑰匙圈項目，若想完全清除，請先在 App 內刪除這些資料再移除 App。
+
+**自備 API Key（BYOK）。** 如果你在進階設定選擇自備雲端 AI，API Key 儲存在 macOS 鑰匙圈，只會附在送往你所選 AI 服務的請求裡。Netflix 網頁無法存取，也不會送到 MultiSub 開發者或 MultiSub API 伺服器。（自行從原始碼建置、且未附鑰匙圈權限的版本，會改存在僅 MultiSub 可讀的共享資料夾；Mac App Store 版本一律使用鑰匙圈。）
 
 ## 什麼時候會連上網路
 
 | 情況 | 連到哪裡 | 送出的內容 |
 |---|---|---|
-| 「Netflix 雙語字幕」模式 | 只連到 Netflix，取得這一集的原文和第二語言字幕檔 | 不送出其他資料 |
-| 在 App 展開「可下載的模型」、在 AI 引擎設定查看還沒下載的本機模型、下載本機模型 | Hugging Face（huggingface.co） | 查詢模型檔案大小、下載模型，不含字幕。已經下載好的模型直接從 Mac 載入，不會連線 |
-| 使用雲端 AI（你自己選的） | 你選的服務：Anthropic、OpenAI、OpenRouter、Google Gemini，或你自己填的網址 | AI 翻譯和生字標註：這一集的原文字幕（從你正在看的地方開始，整集分批送出）、對應的 Netflix 官方字幕（有的話，用來統一人名和用詞）和目標語言。整理生詞本：這一集全部的英文字幕和目標語言。每次都會附上你的 API Key |
-| 檢查更新（只有從 GitHub 下載的版本） | GitHub Releases 公開 API | 一般的 HTTP 請求 |
+| 「Netflix 雙語字幕」模式 | 只連到 Netflix，取得原文與官方第二語言字幕檔 | 不送出其他資料 |
+| 使用預設「MultiSub 免費內建 AI」 | MultiSub API（`https://multisub-api.ncchen99.workers.dev`，由 Cloudflare Workers 託管，後端呼叫上游 AI 模型） | 單向雜湊後的匿名裝置 ID（註冊與額度控管）、影片 ID、分批字幕文字與目標語言（僅用於即時翻譯、詞彙表、生字標註與生詞本整理；不與任何帳號綁定） |
+| 展開「可下載的模型」或下載本機 MLX 模型 | Hugging Face（`huggingface.co`） | 查詢模型檔案大小與下載權重，不含字幕。已下載的模型直接由本機載入，完全離線 |
+| 使用自備 API Key（BYOK，你自己選的） | 你選擇的服務：Anthropic、OpenAI、OpenRouter、Google Gemini，或你自訂的網址 | 分批字幕文字、對應的官方字幕參考（若有）與目標語言，以及你的 API Key。直接從你的 Mac 送達該服務，不經過 MultiSub 伺服器 |
+| 檢查更新（僅 GitHub 直接下載版） | GitHub Releases 公開 API | 一般的 HTTP 請求（Mac App Store 版本不含自我更新器） |
 
-使用雲端 AI 時，字幕文字由你的 Mac 直接送到該服務，MultiSub 開發者不會經手。這些服務怎麼處理資料，依照各自的隱私權政策：
+使用自備雲端 AI（BYOK）時，第一次針對某個服務按「儲存並測試」，App 會明確列出接收字幕的服務名稱（自訂網址會列出你填入的網址），經你同意後才會傳送字幕。未同意前不會送出任何字幕。這些服務的資料處理方式依其各自的隱私權政策：
 
 - Anthropic：https://www.anthropic.com/legal/privacy
 - OpenAI：https://openai.com/policies/privacy-policy
 - OpenRouter：https://openrouter.ai/privacy
 - Google：https://policies.google.com/privacy
 
-第一次用某個雲端服務按「儲存並測試」時，App 會寫明字幕會送到哪個服務（自訂網址就列出你填的網址），要你按下同意。自訂網址換成沒同意過的網址時，會再問一次。沒同意過的服務，MultiSub 不會送任何字幕過去。測試只送一句固定的英文例句，不含字幕。測試沒成功的話，設定和 Key 都不會存。
-
-AI 引擎改用本機模型，就不會再送出任何字幕。只用「Netflix 雙語字幕」看片也不會送出字幕，但按「整理本集單字」時，字幕還是會交給你設定的 AI 引擎整理。
+若將 AI 引擎改為本機 MLX 模型，字幕處理全程在你的 Mac 離線完成，不會傳送任何字幕到網路。
 
 ## 不會做的事
 
-- 不收集使用統計、當機報告或任何追蹤資料
-- 不使用廣告或第三方分析 SDK
-- 不出售、分享或轉交你的資料
-- 不下載或儲存 Netflix 的影片
+- 不要求註冊帳號，不收集姓名、電子郵件或其他個人身分資訊
+- 不使用廣告或第三方分析追蹤 SDK
+- 不出售、分享或轉交你的資料給廣告商
+- 不下載或儲存 Netflix 影片內容
 
 ## 兒童
 
@@ -51,31 +52,32 @@ MultiSub 不針對兒童設計，也不會刻意收集任何人的個人資料�
 
 ## 聯絡
 
-有任何問題，請到 GitHub 開 issue：https://github.com/snch1211/multisub/issues
+有任何問題，請到 GitHub 開 issue：https://github.com/ncchen99/Multisub/issues
 
 ---
 
 # MultiSub Privacy Policy
 
-Last updated: November 17, 2026
+Last updated: December 12, 2026
 
-MultiSub is a Safari extension for macOS that shows bilingual subtitles on Netflix.
+MultiSub is a Safari extension for macOS that shows bilingual subtitles and word annotations on Netflix.
 
-**In short:** MultiSub has no accounts, no analytics and no developer-run servers. The developers never receive your data. Subtitle text leaves your Mac only if you choose a cloud AI engine and enter your own API key; it is then sent directly from your Mac to the provider you picked.
+**In short:** MultiSub requires no account, contains no ads, and uses no third-party analytics SDKs. By default, MultiSub uses its **Built-in Free Hosted AI** (`https://multisub-api.ncchen99.workers.dev`), which sends only the subtitle lines being processed along with a one-way hardware-hashed anonymous device ID for daily quota enforcement. If you prefer fully offline processing or your own API provider, you can switch at any time to an on-device MLX model or your own BYOK cloud API key.
 
-**Data processed on your Mac:** the subtitles of what you are watching (to display and annotate them), your settings, translation caches (which record show and episode titles) and vocabulary lists. When you click “Organize this episode's words” (整理本集單字), the episode's English subtitles are handed to the MultiSub app and staged in its shared folder until the word list is built. A failed run keeps them for Retry until you remove it, or for about a day. Delete caches in Cache Management (快取管理), word lists in Vocabulary (生詞本), on-device models in General Settings (一般設定) and API keys with Remove (移除) in the AI engine settings. Deleting the app does not remove its shared folder or its Keychain items, so delete them in the app first.
+**Data processed on your Mac:** subtitles of the video you are watching, your preferences, subtitle styles, translation caches (with show/episode titles), vocabulary lists, and local cumulative hosted AI usage stats (`hosted-state.json`). When you click "Organize this episode's words" (整理本集單字), the episode's English subtitles are staged in the shared App Group container until extraction completes (or kept briefly for Retry on failure). You can clear caches under General Settings → Advanced: Cache & Maintenance, delete word lists in Vocabulary, and remove models or API keys under General Settings → Advanced: BYOK or Local Models.
 
-**API keys** are entered in the MultiSub app and stored in the macOS Keychain. A key is attached only to requests to the AI provider you chose; Netflix pages can't read it, and it is never sent to the developers. After Save and test (儲存並測試), it is stored only if the test succeeds. (A self-built copy signed without the keychain entitlement stores them in a file only MultiSub can read; the App Store version always uses the Keychain.)
+**Built-in Free Hosted AI & Quota ID:** To enforce the fair daily free quota (6 episodes or 3 movies per day), MultiSub derives a one-way SHA-256 hash from your Mac's hardware `IOPlatformUUID` with a fixed prefix (an irreversible 64-character hex string that cannot identify you personally) and sends it to `https://multisub-api.ncchen99.workers.dev` to issue a signed bearer token and track daily quota usage.
+
+**BYOK API keys** are entered in the MultiSub app and stored in the macOS Keychain (Mac App Store builds always use the Keychain). Keys are sent only directly from your Mac to the AI provider you selected — never to Netflix and never to MultiSub's servers. Before sending subtitles to any BYOK provider (or custom URL), the app asks for your explicit consent naming that recipient.
 
 **Network connections:**
 
-- “Netflix bilingual subtitles” mode connects only to Netflix, to fetch the episode's original and second-language subtitle files, and sends nothing else.
-- Expanding “Downloadable models” (可下載的模型) in the app, viewing an on-device model that isn't downloaded yet in the AI engine settings, or downloading a model contacts Hugging Face to check model sizes and download files (no subtitle data). A model that is already downloaded loads from your Mac without connecting.
-- The optional cloud AI engine receives, for AI translation and Word Notes, the episode's subtitle lines (the whole episode in batches, starting where you are watching) with the matching official Netflix lines when there are any (as a terminology reference) and the target language; and, when you click “Organize this episode's words”, all of the episode's English subtitle lines with the target language. Every request carries your API key. Providers: Anthropic, OpenAI, OpenRouter, Google Gemini, or a custom endpoint you enter. Their own privacy policies apply.
-- The first time you save a provider, the app names it (or shows the custom URL you entered) and asks you to agree. Changing a custom URL to one you haven't agreed to asks again. MultiSub sends no subtitle text to a provider you haven't agreed to. Testing a setup sends one fixed English sentence, not subtitles, and nothing is saved unless the test succeeds.
-- With the on-device model as the AI engine, no subtitles are sent anywhere. Watching with Netflix bilingual subtitles sends none either, but “Organize this episode's words” still uses the AI engine you set up.
-- The update check in the GitHub-distributed build contacts the public GitHub Releases API. The Mac App Store build has no update check.
+- **"Netflix bilingual subtitles" mode** connects only to Netflix to fetch official subtitle tracks.
+- **Built-in Free Hosted AI (default)** connects to `https://multisub-api.ncchen99.workers.dev` (Cloudflare Workers proxying upstream LLM inference) with the anonymous device hash, movie ID, subtitle batches, and target language.
+- **On-device MLX models** contact Hugging Face (`huggingface.co`) only when checking model sizes or downloading weights (no subtitle text). Once downloaded, inference runs 100% locally offline.
+- **Optional BYOK cloud providers** (Anthropic, OpenAI, OpenRouter, Google Gemini, or a custom URL) receive subtitle batches directly from your Mac under their respective privacy policies.
+- **Update checks** (GitHub direct-download builds only) query the public GitHub Releases API. Mac App Store builds contain no self-updater.
 
-**We don't** collect usage statistics, crash reports or tracking data; use advertising or analytics SDKs; sell or share your data; or download or store Netflix video.
+**We don't** require accounts; collect personal identity data, crash reports, or tracking analytics; use ad SDKs; sell user data; or download/store Netflix video.
 
-**Contact:** https://github.com/snch1211/multisub/issues
+**Contact:** https://github.com/ncchen99/Multisub/issues

@@ -31,6 +31,7 @@ const view = {
   statusFailed: false, // Netflix tab, but no content script answered
   nativeOk: null, // null until the first ping answers
   engine: null,
+  quota: null,
   engineOpenNote: null, // { text, err }: what 打開 App 設定 last reported
   bannerKey: '',
   statusKey: '',
@@ -194,10 +195,36 @@ function setRadioGroup(group, selectedId) {
 // ---------------------------------------------------------------------------
 function render() {
   $('enabled').checked = settings.enabled;
+  renderHeaderBadge();
   renderMain();
   renderEngineCard();
   renderDisplaySettings();
   renderStatus();
+}
+
+function renderHeaderBadge() {
+  const badge = $('headerBadge');
+  if (!settings.enabled) {
+    badge.hidden = false;
+    badge.textContent = '已關閉';
+    badge.className = 'status-badge';
+    return;
+  }
+  const quotaOut = (view.status && view.status.errorCode === 'quota-exceeded') ||
+    (view.engine && view.engine.active === 'hosted' && view.quota && view.quota.remaining === 0);
+  if (quotaOut) {
+    badge.hidden = false;
+    badge.textContent = '今日額度已滿';
+    badge.className = 'status-badge warn';
+    return;
+  }
+  if (view.isNetflix && view.status && view.status.onWatchPage) {
+    badge.hidden = false;
+    badge.textContent = '運作中';
+    badge.className = 'status-badge ok';
+    return;
+  }
+  badge.hidden = true;
 }
 
 function renderMain() {
@@ -406,8 +433,11 @@ async function refreshTab() {
   view.isNetflix = !!status || !!(tab && tab.url && NETFLIX_URL.test(tab.url));
   view.statusFailed = view.isNetflix && !status;
   view.status = status || null;
-  $('openNetflix').hidden = view.isNetflix || !view.hasPermission;
+  const showNetflix = !view.isNetflix && view.hasPermission;
+  $('openNetflix').hidden = !showNetflix;
+  $('footerDot').hidden = !showNetflix;
   if (status) $('dragMode').checked = !!status.dragMode;
+  renderHeaderBadge();
   renderBanner();
   renderStatus();
   renderTracks();
@@ -487,9 +517,13 @@ async function refreshNative() {
     if (rec.push) sendPrefs();
     const changed = engineSignature(res.engine) !== engineSignature(view.engine);
     const known = view.engine !== null;
+    const prevQuota = JSON.stringify(view.quota || null);
     view.engine = res.engine || null;
-    if (changed || wasOk !== true) {
+    if (res.quota && typeof res.quota === 'object') view.quota = res.quota;
+    const quotaChanged = JSON.stringify(view.quota || null) !== prevQuota;
+    if (changed || quotaChanged || wasOk !== true) {
       view.engineOpenNote = null;
+      renderHeaderBadge();
       renderEngineCard();
     }
     // Set up in the app since the last answer (the viewer went there from
@@ -513,8 +547,15 @@ function engineReady() {
   return !!(view.engine && view.engine.active);
 }
 
-// Same wording as the app's engine status: "Anthropic Claude · claude-haiku-5-5".
-function engineSummary(engine) {
+// Same wording as the app's engine status: "免費 AI · 今日剩餘 X 集 / Y 部電影"
+// or "Anthropic Claude · claude-haiku-5-5".
+function engineSummary(engine, quota) {
+  if (engine.active === 'hosted') {
+    if (quota && typeof quota.episodesLeft === 'number' && typeof quota.moviesLeft === 'number') {
+      return '免費 AI · 今日剩餘 ' + quota.episodesLeft + ' 集 / ' + quota.moviesLeft + ' 部電影';
+    }
+    return 'MultiSub 免費 AI';
+  }
   if (engine.active === 'local') {
     const id = String(engine.localModelId || '');
     const name = id.split('/').pop();
@@ -543,16 +584,20 @@ function renderEngineCard() {
   $('engineSummary').hidden = !ready;
   $('engineSetup').hidden = !missing;
   if (ready) {
-    // The summary may be cut off at 340 px; the tooltip shows all of it.
     const node = $('engineSummaryText');
-    node.textContent = engineSummary(view.engine);
+    node.textContent = engineSummary(view.engine, view.quota);
     node.title = node.textContent;
   }
   if (missing) $('engineSetupText').textContent = engineMissingText(view.engine);
-  // Nothing to show yet, or nothing reachable: one line instead.
+  const quotaOut = ready && view.engine.active === 'hosted' &&
+    ((view.quota && view.quota.remaining === 0) || (view.status && view.status.errorCode === 'quota-exceeded'));
   const note = view.nativeOk !== true
     ? { text: view.nativeOk === false ? MS.errorText('native-unavailable') : '載入中…', cls: view.nativeOk === false ? 'err' : 'dim' }
-    : view.engineOpenNote ? { text: view.engineOpenNote.text, cls: view.engineOpenNote.err ? 'err' : 'dim' } : null;
+    : view.engineOpenNote
+      ? { text: view.engineOpenNote.text, cls: view.engineOpenNote.err ? 'err' : 'dim' }
+      : quotaOut
+        ? { text: '今日免費額度已用完，明天自動重置，或到 App 填入 API Key 繼續使用', cls: 'warn' }
+        : null;
   notice.hidden = !note;
   if (note) {
     notice.textContent = note.text;
@@ -707,6 +752,7 @@ function organizeVocabErrorText(code, detail) {
     case 'model-not-ready': return '本機模型還沒下載。在 App 下載或改用 API Key 後' + again;
     case 'auth-failed':
     case 'rate-limited':
+    case 'quota-exceeded':
     case 'network':
     case 'provider-error':
       return '整理失敗：' + MS.errorText(code);
@@ -779,6 +825,8 @@ function bindEvents() {
 
   $('engineChange').addEventListener('click', openEngineSetup);
   $('engineOpenApp').addEventListener('click', openEngineSetup);
+  $('openAppHeader').addEventListener('click', () => { send({ type: 'open-app', destination: 'general' }); });
+  $('openAppFooter').addEventListener('click', () => { send({ type: 'open-app', destination: 'general' }); });
 
   $('fontScale').addEventListener('input', (e) => {
     settings = Object.assign({}, settings, { fontScale: parseFloat(e.target.value) });

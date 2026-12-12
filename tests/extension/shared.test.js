@@ -551,4 +551,8 @@ test('findTerm parity with Swift termOccurs', () => {
   assert.ok(!occurs('anything', '   '));
 });
 
+test('errorText covers quota-exceeded', () => {
+  assert.match(MS.errorText('quota-exceeded'), /今日免費 AI 額度已用完/);
+});
+
 console.log('\n' + passed + ' tests passed' + (process.exitCode ? ', some FAILED' : ''));
