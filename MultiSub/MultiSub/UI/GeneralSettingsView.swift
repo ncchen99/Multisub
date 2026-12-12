@@ -288,8 +288,36 @@ struct GeneralSettingsView: View {
         }
     }
 
+    private var needsHostedConsent: Bool {
+        !configStore.config.hasHostedConsent
+            && (configStore.config.engine == .hosted || (configStore.config.engine == .auto && engineStatus?.active == nil))
+    }
+
+    /// H-3 / App Review 5.1.2(i): say what is sent where before the first
+    /// request to the MultiSub server, and only start after the user agrees.
+    private var hostedConsentBox: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("啟用免費內建 AI 前請先確認")
+                .font(.subheadline.weight(.semibold))
+            Text("翻譯時，正在播放影片的字幕文字、Netflix 影片編號與目標語言會傳送到 MultiSub 伺服器（Cloudflare），再交給 AI 供應商（Google Gemini，備援為 Anthropic Claude）產生翻譯。伺服器用這台 Mac 隨機產生的裝置代碼與加鹽雜湊後的 IP 計算每日額度；相同字幕的翻譯結果會以內容雜湊快取最多 30 天。不想傳送時，可改用本機模型或自己的 API Key。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("同意並啟用免費內建 AI") {
+                acceptHostedConsent()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.08)))
+    }
+
     private var hostedHeroBlock: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if needsHostedConsent {
+                hostedConsentBox
+            }
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
@@ -550,9 +578,21 @@ struct GeneralSettingsView: View {
         engineStatus = await Translator.engineStatus(config: configStore.config)
     }
 
+    private func acceptHostedConsent() {
+        configStore.update { $0.recordHostedConsent() }
+        hostedFeedback = "已啟用 MultiSub 免費內建 AI。"
+        hostedFeedbackIsError = false
+        Task {
+            await refreshEngineStatus()
+            await refreshQuotaFromServer()
+        }
+    }
+
     private func switchBackToHosted() {
         configStore.update { $0.engine = .hosted }
-        hostedFeedback = "已切回 MultiSub 免費內建 AI。"
+        hostedFeedback = configStore.config.hasHostedConsent
+            ? "已切回 MultiSub 免費內建 AI。"
+            : "已切回 MultiSub 免費內建 AI，請先在上方同意後啟用。"
         hostedFeedbackIsError = false
         Task {
             await refreshEngineStatus()
@@ -561,6 +601,7 @@ struct GeneralSettingsView: View {
     }
 
     private func refreshQuotaFromServer() async {
+        guard configStore.config.hasHostedConsent else { return }
         refreshingQuota = true
         defer { refreshingQuota = false }
         do {

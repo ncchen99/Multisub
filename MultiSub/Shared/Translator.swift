@@ -23,12 +23,16 @@ enum TranslatorError: LocalizedError, Equatable {
     /// No engine can run: no saved key for the selected provider and no
     /// downloaded model.
     case engineNotReady
+    /// The built-in free AI is the engine, but the user hasn't yet agreed
+    /// that subtitle text may be sent to the MultiSub server.
+    case hostedConsentRequired
 
     /// Stable code shared with the extension (`error` in native replies).
     var code: String {
         switch self {
         case .modelNotDownloaded: return "model-not-ready"
         case .engineNotReady: return "engine-not-ready"
+        case .hostedConsentRequired: return "consent-required"
         }
     }
 
@@ -36,6 +40,8 @@ enum TranslatorError: LocalizedError, Equatable {
         switch self {
         case .modelNotDownloaded: return "本機模型尚未下載。"
         case .engineNotReady: return "還沒設定 AI 引擎：請貼上 API Key，或下載本機模型。"
+        case .hostedConsentRequired:
+            return "使用免費內建 AI 前，請先同意把字幕文字傳送到 MultiSub 伺服器處理（在 MultiSub 擴充功能面板或 App 的一般設定按「同意並啟用」）。"
         }
     }
 }
@@ -71,6 +77,8 @@ struct EngineStatus: Sendable, Equatable {
     var localModelLoaded: Bool
     /// Saved server address; only meaningful (and only sent) for `.custom`.
     var baseURL: String = ""
+    /// The user agreed to send subtitle text to the built-in free AI.
+    var hostedConsent: Bool = false
 
     /// Plist-compatible shape for native replies. `active` is left out when
     /// nil (JS reads it as undefined) because NSNull isn't guaranteed to
@@ -85,6 +93,7 @@ struct EngineStatus: Sendable, Equatable {
             "localModelId": localModelId,
             "localModelDownloaded": localModelDownloaded,
             "localModelLoaded": localModelLoaded,
+            "hostedConsent": hostedConsent,
         ]
         if let active { d["active"] = active }
         if provider == .custom, !baseURL.isEmpty { d["baseURL"] = baseURL }
@@ -139,6 +148,7 @@ actor Translator {
     static func resolveEngine(config: MultiSubConfig) throws -> ResolvedEngine {
         switch config.engine {
         case .hosted:
+            guard config.hasHostedConsent else { throw TranslatorError.hostedConsentRequired }
             return .hosted
         case .local:
             guard isModelDownloaded(config.modelID) else { throw TranslatorError.modelNotDownloaded }
@@ -149,6 +159,7 @@ actor Translator {
         case .auto:
             if let client = consentedCloudClient(config: config) { return .cloud(client) }
             if isModelDownloaded(config.modelID) { return .local(modelID: config.modelID) }
+            guard config.hasHostedConsent else { throw TranslatorError.hostedConsentRequired }
             return .hosted
         }
     }
@@ -189,7 +200,8 @@ actor Translator {
             localModelId: config.modelID,
             localModelDownloaded: isModelDownloaded(config.modelID),
             localModelLoaded: await shared.isLoaded,
-            baseURL: config.cloud.baseURL)
+            baseURL: config.cloud.baseURL,
+            hostedConsent: config.hasHostedConsent)
     }
 
     // MARK: - Model presence / download
@@ -420,7 +432,7 @@ actor Translator {
         let engine = try await prepareEngine()
         if case .hosted = engine {
             return try await HostedLLM.shared.translateLines(
-                movieId: movieId ?? "unknown",
+                movieId: try HostedLLM.requireValidMovieId(movieId),
                 totalCues: totalCues,
                 isMovie: nil,
                 lines: lines,
@@ -540,7 +552,7 @@ actor Translator {
         let engine = try await prepareEngine()
         if case .hosted = engine {
             return try await HostedLLM.shared.extractGlossary(
-                movieId: movieId ?? "unknown",
+                movieId: try HostedLLM.requireValidMovieId(movieId),
                 totalCues: totalCues,
                 isMovie: nil,
                 pairs: pairs,
@@ -592,7 +604,7 @@ actor Translator {
             : nil
         if case .hosted = engine {
             let raw = try await HostedLLM.shared.annotateLines(
-                movieId: movieId ?? "unknown",
+                movieId: try HostedLLM.requireValidMovieId(movieId),
                 totalCues: totalCues,
                 isMovie: nil,
                 lines: lines,
@@ -676,6 +688,7 @@ actor Translator {
         var seen: [String: RawVocabEntry] = [:]
         var lastError: Error?
         let safeMovieId = HostedLLM.sanitizeMovieId(movieId)
+        if case .hosted = engine, safeMovieId.isEmpty { _ = try HostedLLM.requireValidMovieId(movieId) }
         let effectiveTotalCues = totalCues ?? lines.count
 
         for (index, segment) in segments.enumerated() {

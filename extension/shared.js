@@ -159,7 +159,9 @@
     'rate-limited': 'AI 服務的額度用完或請求太頻繁，請稍後再試',
     'quota-exceeded': '今日免費 AI 額度已用完（每日 6 集劇集或 3 部電影），明天會自動重置，或打開 MultiSub App 填入自己的 API Key 繼續使用',
     'network': '連不上 AI 服務，請檢查網路',
-    'provider-error': 'AI 服務暫時出錯，請稍後再試'
+    'provider-error': 'AI 服務暫時出錯，請稍後再試',
+    'consent-required': '使用免費內建 AI 前，請先點 Safari 工具列的 MultiSub 圖示，閱讀說明後按「同意並啟用」',
+    'bad-request': '無法辨識這部影片，請重新整理頁面再試一次'
   });
 
   const NETFLIX_ORIGINS = Object.freeze(['*://*.netflix.com/*']);

@@ -13,6 +13,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Fresh background page with a scripted native side.
 function boot(native, scale = 1, opts = {}) {
   const store = {};
+  const fullReads = { n: 0 };
   const storageChanged = makeEvent();
   const onConnect = makeEvent();
   const onMessage = makeEvent();
@@ -34,7 +35,7 @@ function boot(native, scale = 1, opts = {}) {
       onChanged: storageChanged,
       local: {
         async get(key) {
-          if (key == null) return JSON.parse(JSON.stringify(store));
+          if (key == null) { fullReads.n++; return JSON.parse(JSON.stringify(store)); }
           const out = {};
           for (const k of [].concat(key)) if (k in store) out[k] = JSON.parse(JSON.stringify(store[k]));
           return out;
@@ -46,7 +47,15 @@ function boot(native, scale = 1, opts = {}) {
             storageChanged.fire({ [k]: { oldValue, newValue: store[k] } }, 'local');
           }
         },
-        async remove(keys) { for (const k of [].concat(keys)) delete store[k]; }
+        async remove(keys) {
+          const changes = {};
+          for (const k of [].concat(keys)) {
+            if (!(k in store)) continue;
+            changes[k] = { oldValue: store[k] };
+            delete store[k];
+          }
+          if (Object.keys(changes).length) storageChanged.fire(changes, 'local');
+        }
       }
     }
   };
@@ -97,7 +106,7 @@ function boot(native, scale = 1, opts = {}) {
       if (!keepOpen) respond(undefined);
     });
   }
-  return { store, calls, events, connect, request, stats: () => ({ maxInflight }), ctx };
+  return { store, calls, events, connect, request, stats: () => ({ maxInflight }), ctx, fullReads, browser };
 }
 
 const engine = (active) => ({ configured: 'auto', active, provider: 'anthropic', providerName: 'Anthropic', model: 'claude-haiku-5-5', hasKey: active === 'cloud' });
@@ -330,7 +339,7 @@ async function test(name, fn) {
     assert.deepEqual(c.posted.find((m) => m.kind === 'translate'), { type: 'line-result', kind: 'translate', text: 'Hello', result: '你好' });
     assert.deepEqual(c.posted.find((m) => m.kind === 'annotate').result, [{ term: 'adamant', gloss: '堅決' }]);
     const annCall = bg.calls.find((m) => m.action === 'annotate');
-    assert.deepEqual(annCall, { action: 'annotate', movieId: 'unknown', lines: ['He was adamant.'], context: [], reference: [null], sourceLang: 'en', targetLang: 'zh-TW', level: 'B1' });
+    assert.deepEqual(annCall, { action: 'annotate', movieId: '', lines: ['He was adamant.'], context: [], reference: [null], sourceLang: 'en', targetLang: 'zh-TW', level: 'B1' });
     c.send({ type: 'line', kind: 'translate', text: 'Hello', targetLang: 'zh-TW' });
     await sleep(20);
     assert.equal(bg.calls.filter((m) => m.action === 'translate').length, 1);
@@ -729,6 +738,77 @@ async function test(name, fn) {
     const err = await cq.waitFor((m) => m.type === 'error', 3000);
     assert.equal(err.code, 'quota-exceeded');
     assert.equal(qCalls, 1, 'quota-exceeded must not retry');
+  });
+
+  await test('P-1/P-8: the ping cache index reads all of storage once, then follows storage.onChanged', async () => {
+    const bg = boot(async (msg) => (msg.action === 'ping' ? { ok: true, engine: engine('cloud') } : { ok: true }));
+    const local = bg.browser.storage.local;
+    await local.set({ 'ms:81:zh-TW:en': { v: 1, translations: ['a', 'b', 'c'], savedAt: 100 } });
+    await local.set({ 'mstitle:81:zh-TW:en': { seriesTitle: 'Show', episodeTitle: 'E1', seasonNumber: 1 } });
+    await bg.request({ type: 'ping-native' });
+    const reads = bg.fullReads.n;
+    const indexOf = () => bg.calls.filter((m) => m.action === 'ping').pop().cacheIndex;
+    const first = JSON.stringify(indexOf());
+    for (let i = 0; i < 5; i++) {
+      await bg.request({ type: 'ping-native' });
+      assert.equal(JSON.stringify(indexOf()), first);
+    }
+    assert.equal(bg.fullReads.n, reads, 'no further storage.local.get(null) for repeated pings');
+
+    // Writes and removals keep it identical to a fresh full scan.
+    await local.set({ 'ms:82:ja:en': { v: 1, translations: ['x', 'y'], savedAt: 200 } });
+    await local.remove(['mstitle:81:zh-TW:en']);
+    await local.set({ 'ms:an:82:ja:en': { v: 1, level: 'B1', annotations: [[], []], savedAt: 300 } });
+    await bg.request({ type: 'ping-native' });
+    const sortRows = (rows) => JSON.stringify(rows.slice().sort((x, y) => (x.movieId + x.targetLang).localeCompare(y.movieId + y.targetLang)));
+    assert.equal(sortRows(indexOf()), sortRows(bg.ctx.buildCacheIndex(JSON.parse(JSON.stringify(bg.store)))));
+    assert.equal(indexOf().find((r) => r.movieId === '81').seriesTitle, null, 'removed title metadata is gone');
+    assert.equal(bg.fullReads.n, reads, 'still no second full read');
+
+    // pruneCache reuses the summaries: stale schema entries go, no full read.
+    await local.set({ 'ms:old:zh-TW:en': { v: 0, translations: ['x'], savedAt: 1 } });
+    await bg.ctx.pruneCache();
+    assert.ok(!('ms:old:zh-TW:en' in bg.store));
+    assert.equal(bg.fullReads.n, reads);
+  });
+
+  await test('C-1: a DOM-fallback line without a real title id never sends a placeholder movieId', async () => {
+    const bg = boot(async (msg) => {
+      if (msg.action === 'ping') return { ok: true, engine: engine('hosted') };
+      if (msg.action === 'translate') return { ok: false, error: 'bad-request', detail: 'no id' };
+      return { ok: true };
+    });
+    const c = bg.connect();
+    c.send({ type: 'line', kind: 'translate', text: 'Hello there', targetLang: 'zh-TW', movieId: '' });
+    await c.waitFor((m) => m.type === 'line-result');
+    const sent = bg.calls.filter((m) => m.action === 'translate');
+    assert.ok(sent.every((m) => m.movieId !== 'unknown' && m.movieId !== 'fallback'));
+  });
+
+  await test('H-3: the popup consent and engine-use-hosted forward only their own fields', async () => {
+    const bg = boot(async (msg) => (msg.action === 'hosted-consent' ? { ok: true, engine: engine('hosted') } : { ok: true }));
+    await bg.request({ type: 'hosted-consent', accepted: true, extra: 'x' });
+    await bg.request({ type: 'engine-use-hosted', consentAccepted: true });
+    const consent = bg.calls.find((m) => m.action === 'hosted-consent');
+    assert.deepEqual(JSON.parse(JSON.stringify(consent)), { action: 'hosted-consent', accepted: true });
+    assert.equal(bg.calls.find((m) => m.action === 'engine-use-hosted').consentAccepted, true);
+  });
+
+  await test('P-7: per-episode cache writes are throttled while a job runs and flushed at the end', async () => {
+    let writes = 0;
+    const bg = boot(async (msg) => {
+      if (msg.action === 'ping') return { ok: true, engine: engine('cloud') };
+      if (msg.action === 'extract-glossary') return { ok: true, glossary: {} };
+      if (msg.action === 'translate') { await sleep(15); return { ok: true, translations: msg.lines.map((l) => 'T' + l) }; }
+      return { ok: true };
+    });
+    bg.browser.storage.onChanged.addListener((changes) => { if (changes['ms:91:zh-TW:en']) writes++; });
+    const c = bg.connect();
+    c.send({ type: 'job', kind: 'translate', movieId: '91', sourceLang: 'en', targetLang: 'zh-TW',
+      lines: lines(240), referenceLines: new Array(240).fill(null), starts: starts(240), startIndex: 0 });
+    await c.waitFor((m) => m.type === 'done', 8000);
+    assert.ok(writes >= 1 && writes <= 3, 'writes: ' + writes);
+    assert.equal(bg.store['ms:91:zh-TW:en'].translations.filter((t) => t != null).length, 240, 'final state flushed');
   });
 
   await test('boot diagnostics: with shared.js missing, the popup learns why instead of getting no answer', async () => {

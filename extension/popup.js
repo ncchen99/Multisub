@@ -582,7 +582,9 @@ function renderEngineCard() {
   const ready = view.nativeOk === true && engineReady();
   const missing = view.nativeOk === true && !ready;
   $('engineSummary').hidden = !ready;
-  $('engineSetup').hidden = !missing;
+  const consent = missing && needsHostedConsent(view.engine);
+  $('engineSetup').hidden = !missing || consent;
+  $('hostedConsentBox').hidden = !consent;
   if (ready) {
     const node = $('engineSummaryText');
     node.textContent = engineSummary(view.engine, view.quota);
@@ -602,6 +604,32 @@ function renderEngineCard() {
   if (note) {
     notice.textContent = note.text;
     notice.className = 'engine-notice ' + note.cls;
+  }
+}
+
+// H-3: the built-in free AI is the engine (or the fallback when nothing else
+// is set up), but the user hasn't agreed to send subtitles to it yet.
+function needsHostedConsent(engine) {
+  if (!engine || engine.hostedConsent !== false) return false;
+  if (engine.configured === 'hosted') return true;
+  return engine.configured === 'auto' && !engine.active;
+}
+
+async function acceptHostedConsent() {
+  const btn = $('hostedConsentBtn');
+  btn.disabled = true;
+  const res = await send({ type: 'hosted-consent', accepted: true });
+  btn.disabled = false;
+  if (res && res.ok) {
+    if (res.engine) view.engine = res.engine;
+    if (res.quota && typeof res.quota === 'object') view.quota = res.quota;
+    view.engineOpenNote = null;
+    renderHeaderBadge();
+    renderEngineCard();
+    if (engineReady()) notifyEngineChanged();
+  } else {
+    view.engineOpenNote = { text: MS.errorText((res && res.error) || 'native-unavailable'), err: true };
+    renderEngineCard();
   }
 }
 
@@ -825,6 +853,7 @@ function bindEvents() {
 
   $('engineChange').addEventListener('click', openEngineSetup);
   $('engineOpenApp').addEventListener('click', openEngineSetup);
+  $('hostedConsentBtn').addEventListener('click', acceptHostedConsent);
   $('openAppHeader').addEventListener('click', () => { send({ type: 'open-app', destination: 'general' }); });
   $('openAppFooter').addEventListener('click', () => { send({ type: 'open-app', destination: 'general' }); });
 

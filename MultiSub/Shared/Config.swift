@@ -154,7 +154,23 @@ struct CloudSettings: Codable, Equatable, Sendable {
         else {
             return "API 網址格式不正確。主機名稱請用英文字母、數字、點或連字號，網址裡不要有帳號密碼（@）、反斜線或空白。"
         }
+        // L-3: the API key and subtitle text must not cross the network in
+        // the clear; plain http is only for a server on this Mac.
+        if trimmed[..<schemeEnd.lowerBound].lowercased() == "http", !isLoopbackHost(url.host ?? "") {
+            return plainHTTPProblem
+        }
         return nil
+    }
+
+    static let plainHTTPProblem = "API 網址格式不正確：遠端伺服器請使用 https://，http:// 只能用於本機（localhost、127.0.0.1、[::1]），以免 API Key 與字幕以明文傳送。"
+
+    /// localhost, 127.0.0.0/8 or ::1.
+    static func isLoopbackHost(_ raw: String) -> Bool {
+        var host = raw.lowercased()
+        if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+        if host == "localhost" || host == "::1" { return true }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        return isDottedDecimalIPv4(Substring(host)) && parts.first == "127"
     }
 
     /// `host` or `host:port`, the host ASCII letters, digits, ".", "-" and
@@ -321,6 +337,19 @@ struct MultiSubConfig: Codable, Equatable {
     func hasCloudConsent(for provider: CloudProvider, baseURL: String) -> Bool {
         guard let key = Self.consentKey(for: provider, baseURL: baseURL) else { return false }
         return cloudConsent[key] != nil
+    }
+
+    /// `cloudConsent` key for the built-in free AI (the MultiSub server and
+    /// the AI provider behind it). Kept in the same map as BYOK consent so
+    /// older builds decode it untouched.
+    static let hostedConsentKey = "multisub-hosted"
+
+    /// The user agreed that subtitle text may go to the MultiSub server
+    /// (H-3). Until then `Translator.resolveEngine` refuses hosted calls.
+    var hasHostedConsent: Bool { cloudConsent[Self.hostedConsentKey] != nil }
+
+    mutating func recordHostedConsent(at timestamp: Double = SharedPrefs.nowMs) {
+        cloudConsent[Self.hostedConsentKey] = timestamp
     }
 
     func hasCloudConsent(for settings: CloudSettings) -> Bool {

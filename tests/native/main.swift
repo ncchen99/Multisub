@@ -388,11 +388,12 @@ let notPlain = "API 網址格式不正確。主機名稱請用英文字母、數
 
 let acceptedBaseURLs = [
     "http://localhost:1234/v1", "https://api.example.com/v1", "http://127.0.0.1:8080",
-    "http://192.168.1.20:11434/v1/", "http://10.0.0.255/v1", "http://[::1]:1234/v1",
-    "http://[2001:db8::1]/v1", "HTTP://Host.Example:80/v1/", "http://a_b.example/v1",
-    "http://my-server.local:1234/v1", "http://host.example:1234/v1?x=1#f",
-    "http://host.example/v1/路徑", "  http://localhost:1234/v1  ", "http://host.example:/v1",
-    "http://xn--bcher-kva.example/v1", "https://openrouter.example:443/api/v1",
+    "https://192.168.1.20:11434/v1/", "https://10.0.0.255/v1", "http://[::1]:1234/v1",
+    "https://[2001:db8::1]/v1", "HTTPS://Host.Example:443/v1/", "https://a_b.example/v1",
+    "https://my-server.local:1234/v1", "https://host.example:1234/v1?x=1#f",
+    "https://host.example/v1/路徑", "  http://localhost:1234/v1  ", "https://host.example:/v1",
+    "https://xn--bcher-kva.example/v1", "https://openrouter.example:443/api/v1",
+    "http://127.10.0.1:8080/v1", "HTTP://LOCALHOST:1234/v1",
 ]
 
 /// The address and the message it gets.
@@ -400,6 +401,12 @@ let refusedBaseURLs: [(String, String)] = [
     ("", notHTTP), ("ftp://host.example/v1", notHTTP), ("localhost:1234/v1", notHTTP),
     ("http:evil.example/v1", notHTTP), ("http:/evil.example/v1", notHTTP),
     ("javascript://evil.example/v1", notHTTP),
+    // L-3: plain http only for this Mac.
+    ("http://192.168.1.20:11434/v1/", CloudSettings.plainHTTPProblem),
+    ("http://api.example.com/v1", CloudSettings.plainHTTPProblem),
+    ("http://[2001:db8::1]/v1", CloudSettings.plainHTTPProblem),
+    ("http://localhost.evil.example/v1", CloudSettings.plainHTTPProblem),
+    ("http://128.0.0.1/v1", CloudSettings.plainHTTPProblem),
     ("http:///evil.example/v1", notPlain),
     // The review's case: localhost:1234 to WHATWG, evil.example to Foundation.
     ("http://localhost:1234\\@evil.example/v1", notPlain),
@@ -570,26 +577,120 @@ test("EngineKind.hosted encodes and decodes cleanly alongside existing configs")
     try expect(try decodeConfig("{}").engine, .auto, "default engine remains .auto (which falls back to hosted)")
 }
 
-test("HostedLLM.deviceHash returns deterministic 64-char lowercase hex SHA-256") {
+// The hosted identity tests run against an in-memory secret store and a
+// temp fallback file, so they never touch the real keychain or App Group.
+let hostedTmp = FileManager.default.temporaryDirectory
+    .appendingPathComponent("multisub-hosted-\(UUID().uuidString)", isDirectory: true)
+try? FileManager.default.createDirectory(at: hostedTmp, withIntermediateDirectories: true)
+let hostedFallbackFile = hostedTmp.appendingPathComponent("hosted-device-id")
+
+test("HostedLLM.deviceHash is a stable 64-char hex SHA-256 of a random keychain UUID (M-2, P-13)") {
+    let mem = HostedMemorySecrets()
+    HostedSecrets.useBackend(mem, fallbackFile: hostedFallbackFile)
     let h1 = HostedLLM.deviceHash()
     let h2 = HostedLLM.deviceHash()
-    try expect(h1, h2, "deterministic")
+    try expect(h1, h2, "cached / deterministic")
     try expect(h1.count, 64, "64 hex chars")
     let validHex = h1.unicodeScalars.allSatisfy { scalar in
         (scalar.value >= 0x30 && scalar.value <= 0x39) || (scalar.value >= 0x61 && scalar.value <= 0x66)
     }
     try expect(validHex, true, "lowercase hex only: \(h1)")
+    let stored = mem.read(HostedSecrets.deviceIDAccount)
+    try expect(stored.map(HostedSecrets.isValidDeviceID), true, "random UUID saved in the keychain")
+    try expect(FileManager.default.fileExists(atPath: hostedFallbackFile.path), false, "no file when the keychain works")
+
+    // Same keychain item after a relaunch → same hash; a fresh install → a new one.
+    HostedSecrets.useBackend(mem)
+    try expect(HostedLLM.deviceHash(), h1, "survives a relaunch")
+    HostedSecrets.useBackend(HostedMemorySecrets())
+    try expect(HostedLLM.deviceHash() != h1, true, "a new install gets a new random ID")
 }
 
-test("HostedLLM.sanitizeMovieId enforces /^[A-Za-z0-9_-]{1,64}$/ with unknown fallback") {
+test("HostedSecrets moves a legacy hosted-device-id file into the keychain, or falls back to it") {
+    let legacy = "0F8FAD5B-D9CB-469F-A165-70867728950E"
+    try Data(legacy.utf8).write(to: hostedFallbackFile)
+    let mem = HostedMemorySecrets()
+    HostedSecrets.useBackend(mem, fallbackFile: hostedFallbackFile)
+    try expect(HostedSecrets.deviceID(), legacy)
+    try expect(mem.read(HostedSecrets.deviceIDAccount), legacy, "moved into the keychain")
+    try expect(FileManager.default.fileExists(atPath: hostedFallbackFile.path), false, "legacy file removed")
+
+    // Keychain refuses (unsigned build): the random ID lives in the file and stays stable.
+    HostedSecrets.useBackend(HostedMemorySecrets(persistent: false), fallbackFile: hostedFallbackFile)
+    let id = HostedSecrets.deviceID()
+    try expect(HostedSecrets.isValidDeviceID(id), true)
+    HostedSecrets.useBackend(HostedMemorySecrets(persistent: false), fallbackFile: hostedFallbackFile)
+    try expect(HostedSecrets.deviceID(), id, "stable via the fallback file")
+    try? FileManager.default.removeItem(at: hostedFallbackFile)
+}
+
+test("HostedSecrets keeps the bearer token in the keychain, never in hosted-state.json (M-3)") {
+    let mem = HostedMemorySecrets()
+    HostedSecrets.useBackend(mem, fallbackFile: hostedFallbackFile)
+    try expect(HostedSecrets.token(), nil)
+    HostedSecrets.setToken("tok-1")
+    try expect(mem.read(HostedSecrets.tokenAccount), "tok-1")
+    HostedSecrets.useBackend(mem)
+    try expect(HostedSecrets.token(), "tok-1", "read back after a relaunch")
+    HostedSecrets.clearToken()
+    try expect(HostedSecrets.token(), nil)
+    try expect(mem.read(HostedSecrets.tokenAccount), nil)
+
+    // Keychain refuses: memory only.
+    HostedSecrets.useBackend(HostedMemorySecrets(persistent: false), fallbackFile: hostedFallbackFile)
+    HostedSecrets.setToken("tok-2")
+    try expect(HostedSecrets.token(), "tok-2")
+}
+
+test("HostedLLM.migrateLegacyState scrubs the plaintext token and keeps usage") {
+    let legacyJSON = """
+        {"deviceHash":"\(String(repeating: "b", count: 64))","token":"legacy-token","usage":{"totalLines":42,"seenMovieIds":["81001"]},"lastQuota":{"limit":6,"used":2}}
+        """
+    var state = try JSONDecoder().decode(HostedState.self, from: Data(legacyJSON.utf8))
+    try expect(state.token, "legacy-token", "legacy files still decode")
+    let current = String(repeating: "c", count: 64)
+    try expect(HostedLLM.migrateLegacyState(&state, currentHash: current), true)
+    try expect(state.token, nil)
+    try expect(state.deviceHash, current)
+    try expect(state.usage.totalLines, 42, "usage kept")
+    try expect(state.lastQuota?.used, 2, "quota kept")
+    let rewritten = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
+    try expect(rewritten.contains("legacy-token"), false)
+    try expect(rewritten.contains("\"token\""), false, "token is never encoded")
+    try expect(HostedLLM.migrateLegacyState(&state, currentHash: current), false, "idempotent")
+}
+
+test("HostedLLM.sanitizeMovieId enforces /^[A-Za-z0-9_-]{1,64}$/ and refuses placeholders (C-1)") {
     try expect(HostedLLM.sanitizeMovieId("81234567"), "81234567")
     try expect(HostedLLM.sanitizeMovieId("ep_01-partA"), "ep_01-partA")
     try expect(HostedLLM.sanitizeMovieId("ep/01?foo=bar"), "ep01foobar")
-    try expect(HostedLLM.sanitizeMovieId(nil), "unknown")
-    try expect(HostedLLM.sanitizeMovieId(""), "unknown")
-    try expect(HostedLLM.sanitizeMovieId("///..."), "unknown")
+    try expect(HostedLLM.sanitizeMovieId(nil), "")
+    try expect(HostedLLM.sanitizeMovieId(""), "")
+    try expect(HostedLLM.sanitizeMovieId("///..."), "")
+    for placeholder in ["unknown", "UNKNOWN", "fallback", "undefined", "null", "none", "NaN", "default", "na", "n_a", "n-a", "___", "-"] {
+        try expect(HostedLLM.sanitizeMovieId(placeholder), "", placeholder)
+    }
+    try expect(HostedLLM.sanitizeMovieId("unknown2"), "unknown2", "only exact placeholders")
     let long = String(repeating: "a", count: 80)
     try expect(HostedLLM.sanitizeMovieId(long).count, 64)
+    do {
+        _ = try HostedLLM.requireValidMovieId("unknown")
+        throw CheckFailed(description: "expected bad-request")
+    } catch let error as HostedLLMError {
+        try expect(error.code, "bad-request")
+    }
+}
+
+test("hosted consent (H-3) is recorded in cloudConsent and survives a round trip") {
+    var config = try decodeConfig("{}")
+    try expect(config.hasHostedConsent, false, "off by default")
+    config.recordHostedConsent(at: 123)
+    try expect(config.hasHostedConsent, true)
+    try expect(config.cloudConsent[MultiSubConfig.hostedConsentKey], 123)
+    let reread = try JSONDecoder().decode(MultiSubConfig.self, from: try JSONEncoder().encode(config))
+    try expect(reread.hasHostedConsent, true)
+    try expect(reread.hasCloudConsent(for: .anthropic, baseURL: ""), false, "hosted consent is not BYOK consent")
+    try expect(HostedLLMError.consentRequired.code, "consent-required")
 }
 
 test("HostedQuota decodes full & partial payloads and exposes plist dictionary") {
@@ -623,10 +724,13 @@ test("HostedUsageStats & HostedState round-trip cleanly with partial defaults") 
     usage.totalCostUsd = 0.0123
     usage.seenMovieIds = ["81001", "81002"]
 
-    let state = HostedState(deviceHash: String(repeating: "a", count: 64), token: "tok", lastQuota: HostedQuota(), usage: usage)
+    let state = HostedState(deviceHash: String(repeating: "a", count: 64), token: nil, lastQuota: HostedQuota(), usage: usage)
     let data = try JSONEncoder().encode(state)
     let reread = try JSONDecoder().decode(HostedState.self, from: data)
     try expect(reread, state)
+    let withToken = HostedState(deviceHash: state.deviceHash, token: "tok", lastQuota: HostedQuota(), usage: usage)
+    let noToken = try JSONDecoder().decode(HostedState.self, from: try JSONEncoder().encode(withToken))
+    try expect(noToken.token, nil, "the token is never written to hosted-state.json")
     try expect(reread.usage.dictionary["totalLines"] as? Int, 420)
     try expect((reread.usage.dictionary["seenMovieIds"] as? [String])?.count, 2)
 
@@ -646,6 +750,7 @@ test("HostedLLMError maps stable error codes and preserves quota on quotaExceede
     try expect(HostedLLMError.authFailed("bad").code, "auth-failed")
     try expect(HostedLLMError.network("net").code, "network")
     try expect(HostedLLMError.provider(502, "err").code, "provider-error")
+    try expect(HostedLLMError.badRequest("x").code, "bad-request")
 }
 
 print("RESULT {\"passed\":\(passed),\"failed\":\(failed)}")

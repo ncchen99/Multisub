@@ -400,6 +400,10 @@ input[type="range"] {
 .engine-notice.dim { color: var(--text-dim); }
 .engine-notice.warn { color: var(--warn-text); }
 
+.hosted-consent .engine-setup-text {
+  line-height: 1.45;
+}
+
 .engine-setup-text {
   margin: 0;
   font-size: 12px;

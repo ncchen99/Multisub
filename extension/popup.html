@@ -63,6 +63,10 @@
       <p id="engineSetupText" class="engine-setup-text"></p>
       <button type="button" id="engineOpenApp" class="primary-button">打開 MultiSub App 設定</button>
     </div>
+    <div id="hostedConsentBox" class="engine-setup hosted-consent" hidden>
+      <p class="engine-setup-text">使用免費內建 AI 時，正在播放影片的字幕文字、Netflix 影片編號與目標語言會傳送到 MultiSub 伺服器（Cloudflare），再交給 AI 供應商（Google Gemini，備援 Anthropic Claude）翻譯。伺服器以這台 Mac 隨機產生的裝置代碼與加鹽雜湊後的 IP 計算每日額度，相同字幕的翻譯會以內容雜湊快取最多 30 天。</p>
+      <button type="button" id="hostedConsentBtn" class="primary-button">同意並啟用免費 AI</button>
+    </div>
     <p id="engineNotice" class="engine-notice" role="status" aria-live="polite" hidden></p>
   </section>
 

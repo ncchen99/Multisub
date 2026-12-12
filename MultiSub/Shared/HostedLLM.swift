@@ -5,15 +5,17 @@
 //  Built-in Free Hosted AI client backed by the MultiSub Cloudflare Worker.
 //  Shared between the host app and the Safari extension.
 //
-//  Identifies this Mac with a hardware-bound SHA-256 fingerprint derived from
-//  IOPlatformUUID (with an App-Group fallback only if IOKit is unavailable),
-//  caches the signed bearer token, latest daily quota snapshot, and cumulative
-//  usage statistics in `hosted-state.json` inside the shared App Group folder.
+//  Identifies this install with the SHA-256 of a random UUID kept in the
+//  shared keychain group (no hardware identifiers). The signed bearer token
+//  lives in the keychain too; only the latest daily quota snapshot and the
+//  cumulative usage statistics stay in `hosted-state.json` inside the shared
+//  App Group folder. Older builds kept the token in that file; it is scrubbed
+//  on first read.
 //
 
 import CryptoKit
 import Foundation
-import IOKit
+import Security
 
 // MARK: - Data Models
 
@@ -155,6 +157,15 @@ struct HostedState: Codable, Equatable, Sendable {
         case deviceHash, token, lastQuota, usage
     }
 
+    /// `token` is only ever decoded (legacy files from builds before the
+    /// keychain move); it is never written back to disk.
+    func encode(to encoder: Swift.Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(deviceHash, forKey: .deviceHash)
+        try c.encodeIfPresent(lastQuota, forKey: .lastQuota)
+        try c.encode(usage, forKey: .usage)
+    }
+
     init(from decoder: Swift.Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         deviceHash = (try? c.decodeIfPresent(String.self, forKey: .deviceHash)) ?? ""
@@ -180,6 +191,8 @@ enum HostedLLMError: Error, LocalizedError, Sendable, Equatable {
     case network(String)
     case badResponse(String)
     case provider(Int, String)
+    case badRequest(String)
+    case consentRequired
 
     /// Stable error code shared with the extension JS and SwiftUI views.
     var code: String {
@@ -189,6 +202,8 @@ enum HostedLLMError: Error, LocalizedError, Sendable, Equatable {
         case .authFailed: return "auth-failed"
         case .network: return "network"
         case .badResponse, .provider: return "provider-error"
+        case .badRequest: return "bad-request"
+        case .consentRequired: return "consent-required"
         }
     }
 
@@ -198,8 +213,10 @@ enum HostedLLMError: Error, LocalizedError, Sendable, Equatable {
             return detail.isEmpty
                 ? "今日免費 AI 額度已用完（每日 6 集劇集或 3 部電影），明天會自動重置，或到設定填入自己的 API Key 繼續使用。"
                 : detail
-        case .rateLimited(let m), .authFailed(let m), .network(let m), .badResponse(let m), .provider(_, let m):
+        case .rateLimited(let m), .authFailed(let m), .network(let m), .badResponse(let m), .provider(_, let m), .badRequest(let m):
             return m
+        case .consentRequired:
+            return "使用免費內建 AI 前，請先同意把字幕文字傳送到 MultiSub 伺服器處理。"
         }
     }
 
@@ -227,7 +244,7 @@ actor HostedLLM {
         MultiSubPaths.sharedRoot.appendingPathComponent("hosted-state.json")
     }
 
-    private nonisolated static var fallbackDeviceIDFileURL: URL {
+    nonisolated static var fallbackDeviceIDFileURL: URL {
         MultiSubPaths.sharedRoot.appendingPathComponent("hosted-device-id")
     }
 
@@ -243,9 +260,17 @@ actor HostedLLM {
         loadState().lastQuota
     }
 
-    /// Sanitizes any raw movie ID to match `/^[A-Za-z0-9_-]{1,64}$/` with `"unknown"` fallback.
+    /// Movie IDs the server refuses outright: anything that is not a real
+    /// title would otherwise pool every unidentified video under one key.
+    nonisolated static let placeholderMovieIds: Set<String> = [
+        "unknown", "fallback", "undefined", "null", "none", "nan", "default", "na", "n_a", "n-a",
+    ]
+
+    /// Sanitizes a raw movie ID to `/^[A-Za-z0-9_-]{1,64}$/`. Returns `""`
+    /// when nothing usable is left or the ID is a placeholder; callers must
+    /// refuse hosted calls in that case instead of inventing an ID.
     nonisolated static func sanitizeMovieId(_ raw: String?) -> String {
-        guard let raw else { return "unknown" }
+        guard let raw else { return "" }
         let filtered = raw.unicodeScalars.filter { scalar in
             scalar.isASCII && (
                 (scalar.value >= 0x30 && scalar.value <= 0x39) || // 0-9
@@ -255,67 +280,37 @@ actor HostedLLM {
             )
         }
         let cleaned = String(String.UnicodeScalarView(filtered).prefix(64))
-        return cleaned.isEmpty ? "unknown" : cleaned
+        if cleaned.isEmpty || isPlaceholderMovieId(cleaned) { return "" }
+        return cleaned
     }
 
-    /// Hardware-bound 64-char lowercase hex SHA-256 device fingerprint.
-    /// Reads macOS IOPlatformUUID via IOKit so deleting the app or clearing
-    /// Safari data keeps the exact same device hash. Falls back to a persisted
-    /// UUID in the App Group container only if IOPlatformUUID is unreadable.
+    nonisolated static func requireValidMovieId(_ raw: String?) throws -> String {
+        let id = sanitizeMovieId(raw)
+        guard !id.isEmpty else {
+            throw HostedLLMError.badRequest("無法辨識這部影片，免費內建 AI 需要 Netflix 影片編號；請重新整理頁面再試一次。")
+        }
+        return id
+    }
+
+    nonisolated static func isPlaceholderMovieId(_ id: String) -> Bool {
+        let lower = id.lowercased()
+        if placeholderMovieIds.contains(lower) { return true }
+        return lower.unicodeScalars.allSatisfy { $0 == "_" || $0 == "-" }
+    }
+
+    /// 64-char lowercase hex SHA-256 of this install's random device ID.
+    /// Cached for the life of the process (P-13).
     nonisolated static func deviceHash() -> String {
-        let seed: String
-        if let platformUUID = readHardwarePlatformUUID() {
-            seed = platformUUID
-        } else {
-            seed = readOrCreateFallbackDeviceID()
-        }
-        let digest = SHA256.hash(data: Data(("multisub-safari-v1:" + seed).utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
-    }
-
-    private nonisolated static func readHardwarePlatformUUID() -> String? {
-        let matching = IOServiceMatching("IOPlatformExpertDevice")
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, matching)
-        guard service != 0 else { return nil }
-        defer { IOObjectRelease(service) }
-        guard let raw = IORegistryEntryCreateCFProperty(
-            service,
-            kIOPlatformUUIDKey as CFString,
-            kCFAllocatorDefault,
-            0
-        )?.takeRetainedValue() as? String else {
-            return nil
-        }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
-    private nonisolated static func readOrCreateFallbackDeviceID() -> String {
-        let url = fallbackDeviceIDFileURL
-        if let existing = try? String(contentsOf: url, encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-           !existing.isEmpty {
-            return existing
-        }
-        let generated = UUID().uuidString
-        try? Data(generated.utf8).write(to: url, options: .atomic)
-        return generated
+        HostedSecrets.deviceHash()
     }
 
     nonisolated static func loadState() -> HostedState {
-        let hash = deviceHash()
-        let url = stateFileURL
-        guard let data = try? Data(contentsOf: url),
-              var decoded = try? JSONDecoder().decode(HostedState.self, from: data)
-        else {
-            return HostedState(deviceHash: hash)
+        let (state, needsRewrite) = decodeState(at: stateFileURL)
+        if needsRewrite {
+            // Rewrite once so a legacy plaintext token leaves the shared folder.
+            return updateState { _ in }
         }
-        if decoded.deviceHash != hash {
-            // Hardware hash changed or file had empty hash; keep usage, drop stale token.
-            decoded.deviceHash = hash
-            decoded.token = nil
-        }
-        return decoded
+        return state
     }
 
     @discardableResult
@@ -325,6 +320,7 @@ actor HostedLLM {
         coordinatedWrite(at: url) { writeURL in
             var state = loadState(from: writeURL)
             mutate(&state)
+            state.token = nil
             if let data = try? JSONEncoder().encode(state) {
                 try? data.write(to: writeURL, options: .atomic)
             }
@@ -334,17 +330,37 @@ actor HostedLLM {
     }
 
     private nonisolated static func loadState(from url: URL) -> HostedState {
+        decodeState(at: url).state
+    }
+
+    private nonisolated static func decodeState(at url: URL) -> (state: HostedState, needsRewrite: Bool) {
         let hash = deviceHash()
         guard let data = try? Data(contentsOf: url),
               var decoded = try? JSONDecoder().decode(HostedState.self, from: data)
         else {
-            return HostedState(deviceHash: hash)
+            return (HostedState(deviceHash: hash), false)
         }
-        if decoded.deviceHash != hash {
-            decoded.deviceHash = hash
-            decoded.token = nil
+        let changed = migrateLegacyState(&decoded, currentHash: hash)
+        return (decoded, changed)
+    }
+
+    /// Legacy `hosted-state.json` files carried the bearer token in plaintext
+    /// and a device hash derived from the hardware UUID. Usage statistics and
+    /// the quota snapshot are kept; the token is dropped from disk (it was
+    /// bound to the old hardware hash, so the next call registers again with
+    /// the keychain ID). Returns `true` when the file needs rewriting.
+    @discardableResult
+    nonisolated static func migrateLegacyState(_ state: inout HostedState, currentHash: String) -> Bool {
+        var changed = false
+        if state.token != nil {
+            state.token = nil
+            changed = true
         }
-        return decoded
+        if state.deviceHash != currentHash {
+            state.deviceHash = currentHash
+            changed = true
+        }
+        return changed
     }
 
     private nonisolated static func coordinatedWrite(at url: URL, _ body: (URL) -> Void) {
@@ -408,7 +424,7 @@ actor HostedLLM {
         glossary: [String: String]?
     ) async throws -> [String] {
         guard !lines.isEmpty else { return [] }
-        let safeMovieId = Self.sanitizeMovieId(movieId)
+        let safeMovieId = try Self.requireValidMovieId(movieId)
         let payload = TranslateRequest(
             movieId: safeMovieId,
             totalCues: totalCues,
@@ -433,7 +449,7 @@ actor HostedLLM {
         targetLang: String
     ) async throws -> [String: String] {
         guard !pairs.isEmpty else { return [:] }
-        let safeMovieId = Self.sanitizeMovieId(movieId)
+        let safeMovieId = try Self.requireValidMovieId(movieId)
         let payload = GlossaryRequest(
             movieId: safeMovieId,
             totalCues: totalCues,
@@ -461,7 +477,7 @@ actor HostedLLM {
         level: String
     ) async throws -> [[Annotation]] {
         guard !lines.isEmpty else { return [] }
-        let safeMovieId = Self.sanitizeMovieId(movieId)
+        let safeMovieId = try Self.requireValidMovieId(movieId)
         let payload = AnnotateRequest(
             movieId: safeMovieId,
             totalCues: totalCues,
@@ -489,7 +505,7 @@ actor HostedLLM {
         targetLang: String
     ) async throws -> [RawVocabEntry] {
         guard !lines.isEmpty else { return [] }
-        let safeMovieId = Self.sanitizeMovieId(movieId)
+        let safeMovieId = try Self.requireValidMovieId(movieId)
         let payload = ExtractVocabRequest(
             movieId: safeMovieId,
             totalCues: totalCues,
@@ -523,7 +539,9 @@ actor HostedLLM {
     // MARK: - Auth & HTTP Transport
 
     private func ensureToken(forceRefresh: Bool = false, timeout: TimeInterval? = nil) async throws -> String {
-        if !forceRefresh, let existing = Self.loadState().token, !existing.isEmpty {
+        // H-3: no request (not even registration) before the user agreed.
+        guard MultiSubConfig.load().hasHostedConsent else { throw HostedLLMError.consentRequired }
+        if !forceRefresh, let existing = HostedSecrets.token(), !existing.isEmpty {
             return existing
         }
         if let inFlight = registerTask {
@@ -547,9 +565,9 @@ actor HostedLLM {
             guard decoded.ok, !decoded.token.isEmpty else {
                 throw HostedLLMError.authFailed("無法註冊 MultiSub 免費 AI 服務。")
             }
+            HostedSecrets.setToken(decoded.token)
             Self.updateState { state in
                 state.deviceHash = hash
-                state.token = decoded.token
                 if let quota = decoded.quota { state.lastQuota = quota }
             }
             return decoded.token
@@ -578,7 +596,7 @@ actor HostedLLM {
                 return data
             }
             if response.statusCode == 401 && attempt == 0 {
-                Self.updateState { $0.token = nil }
+                HostedSecrets.clearToken()
                 token = try await ensureToken(forceRefresh: true, timeout: timeout)
                 continue
             }
@@ -695,7 +713,7 @@ actor HostedLLM {
                 state.usage.totalOutputTokens += max(0, usage.outputTokens)
                 state.usage.totalCostUsd += max(0, usage.estimatedCostUsd)
             }
-            if movieId != "unknown", !state.usage.seenMovieIds.contains(movieId) {
+            if !movieId.isEmpty, !state.usage.seenMovieIds.contains(movieId) {
                 state.usage.seenMovieIds.append(movieId)
             }
         }
@@ -862,4 +880,180 @@ private struct ErrorEnvelope: Decodable {
     let error: String?
     let detail: String?
     let quota: HostedQuota?
+}
+
+// MARK: - Keychain-backed identity & token (M-2 / M-3)
+
+/// Where the hosted device ID and bearer token are kept. The real store is
+/// the shared data-protection keychain; tests swap in `HostedMemorySecrets`.
+protocol HostedSecretBackend: AnyObject, Sendable {
+    func read(_ account: String) -> String?
+    /// Returns `false` when the value could not be stored persistently.
+    @discardableResult func write(_ account: String, _ value: String) -> Bool
+    func delete(_ account: String)
+}
+
+final class HostedKeychainSecrets: HostedSecretBackend, @unchecked Sendable {
+    static let service = "MultiSub Hosted AI"
+
+    func read(_ account: String) -> String? {
+        var query = baseQuery(account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data,
+              let value = String(data: data, encoding: .utf8),
+              !value.isEmpty
+        else { return nil }
+        return value
+    }
+
+    @discardableResult
+    func write(_ account: String, _ value: String) -> Bool {
+        let attributes: [String: Any] = [
+            kSecValueData as String: Data(value.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        var status = SecItemUpdate(baseQuery(account) as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = baseQuery(account)
+            add.merge(attributes) { _, new in new }
+            add[kSecAttrLabel as String] = "MultiSub – Hosted AI"
+            status = SecItemAdd(add as CFDictionary, nil)
+        }
+        return status == errSecSuccess
+    }
+
+    func delete(_ account: String) {
+        SecItemDelete(baseQuery(account) as CFDictionary)
+    }
+
+    private func baseQuery(_ account: String) -> [String: Any] {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.service,
+            kSecAttrAccount as String: account,
+            kSecUseDataProtectionKeychain as String: true,
+        ]
+        if let group = AppIdentity.keychainAccessGroup {
+            query[kSecAttrAccessGroup as String] = group
+        }
+        return query
+    }
+}
+
+final class HostedMemorySecrets: HostedSecretBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String: String] = [:]
+    private let persistent: Bool
+
+    init(persistent: Bool = true) { self.persistent = persistent }
+
+    func read(_ account: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return values[account]
+    }
+
+    @discardableResult
+    func write(_ account: String, _ value: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard persistent else { return false }
+        values[account] = value
+        return true
+    }
+
+    func delete(_ account: String) {
+        lock.lock(); defer { lock.unlock() }
+        values[account] = nil
+    }
+}
+
+enum HostedSecrets {
+    static let deviceIDAccount = "device-id"
+    static let tokenAccount = "token"
+    private static let hashPrefix = "multisub-safari-v2:"
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var backend: HostedSecretBackend = HostedKeychainSecrets()
+    nonisolated(unsafe) private static var cachedDeviceID: String?
+    nonisolated(unsafe) private static var cachedHash: String?
+    nonisolated(unsafe) private static var cachedToken: String?
+    /// Where the device ID goes when the keychain refuses it (builds signed
+    /// without the keychain group, the native test harness). It is a random
+    /// UUID, not a secret, so the App Group folder is an acceptable fallback.
+    nonisolated(unsafe) private static var fallbackFileURL: () -> URL = { HostedLLM.fallbackDeviceIDFileURL }
+
+    /// Test hook: swap the backend and forget every cached value.
+    static func useBackend(_ newBackend: HostedSecretBackend, fallbackFile: URL? = nil) {
+        lock.lock(); defer { lock.unlock() }
+        backend = newBackend
+        if let fallbackFile { fallbackFileURL = { fallbackFile } }
+        cachedDeviceID = nil
+        cachedHash = nil
+        cachedToken = nil
+    }
+
+    /// Random per-install UUID. Read from the keychain, else from the legacy
+    /// App Group file (and moved into the keychain), else generated.
+    static func deviceID() -> String {
+        lock.lock(); defer { lock.unlock() }
+        if let cachedDeviceID { return cachedDeviceID }
+        let id: String
+        if let stored = backend.read(deviceIDAccount), isValidDeviceID(stored) {
+            id = stored
+        } else {
+            let file = fallbackFileURL()
+            let fromFile = (try? String(contentsOf: file, encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let candidate = fromFile.flatMap { isValidDeviceID($0) ? $0 : nil } ?? UUID().uuidString.lowercased()
+            if backend.write(deviceIDAccount, candidate) {
+                try? FileManager.default.removeItem(at: file)
+                id = candidate
+            } else if let raced = backend.read(deviceIDAccount), isValidDeviceID(raced) {
+                // The app and the extension created one at the same moment;
+                // the other process's item won, so share it.
+                id = raced
+            } else {
+                try? Data(candidate.utf8).write(to: file, options: .atomic)
+                id = candidate
+            }
+        }
+        cachedDeviceID = id
+        return id
+    }
+
+    static func deviceHash() -> String {
+        if let hash = lock.withLock({ cachedHash }) { return hash }
+        let id = deviceID()
+        let digest = SHA256.hash(data: Data((hashPrefix + id).utf8))
+        let hash = digest.map { String(format: "%02x", $0) }.joined()
+        lock.withLock { cachedHash = hash }
+        return hash
+    }
+
+    static func token() -> String? {
+        lock.lock(); defer { lock.unlock() }
+        if let cachedToken { return cachedToken }
+        cachedToken = backend.read(tokenAccount)
+        return cachedToken
+    }
+
+    /// Stores the token in the keychain; if that fails the token is kept in
+    /// memory only (never in a plaintext file) and is re-registered next launch.
+    static func setToken(_ token: String) {
+        lock.lock(); defer { lock.unlock() }
+        backend.write(tokenAccount, token)
+        cachedToken = token
+    }
+
+    static func clearToken() {
+        lock.lock(); defer { lock.unlock() }
+        backend.delete(tokenAccount)
+        cachedToken = nil
+    }
+
+    static func isValidDeviceID(_ value: String) -> Bool {
+        UUID(uuidString: value) != nil
+    }
 }
