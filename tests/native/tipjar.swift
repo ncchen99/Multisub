@@ -35,6 +35,8 @@ actor MockTipBackend: TipJarBackend {
     var shouldThrowOnLoad = false
     var nextOutcome: TipPurchaseOutcome = .userCancelled
     private(set) var loadCalls = 0
+    /// Like a network request: takes a while, and throws when cancelled.
+    var loadDelay: Duration = .zero
     private(set) var finishedTransactionIDs: [UInt64] = []
 
     private var onVerifiedHandler: (@Sendable (UInt64, String) async -> Void)?
@@ -45,12 +47,15 @@ actor MockTipBackend: TipJarBackend {
         self.shouldThrowOnLoad = shouldThrow
     }
 
+    func setLoadDelay(_ delay: Duration) { loadDelay = delay }
+
     func setNextOutcome(_ outcome: TipPurchaseOutcome) {
         self.nextOutcome = outcome
     }
 
     func loadProducts(bundleID: String) async throws -> [TipProduct] {
         loadCalls += 1
+        if loadDelay > .zero { try await Task.sleep(for: loadDelay) }
         if shouldThrowOnLoad { throw SimulatedLoadError() }
         return productsToReturn
     }
@@ -205,6 +210,28 @@ await test("loadProducts handles empty catalog and StoreKit errors gracefully, a
     await backend.configure(products: expected, shouldThrow: false)
     await store.loadProducts(force: true)
     try expect(await MainActor.run { store.loadState }, .loaded(expected))
+}
+
+await test("leaving the page mid-load (its task is cancelled) doesn't end as 'can't reach the App Store'") {
+    let (defaults, suiteName) = makeSuite()
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let backend = MockTipBackend()
+    let expected = sampleProducts()
+    await backend.configure(products: expected)
+    await backend.setLoadDelay(.milliseconds(80))
+    let store = await MainActor.run {
+        TipJarStore(bundleID: bundleID, backend: backend, defaults: defaults, startListener: false)
+    }
+    // The page's `.task`, cancelled while the request is out; the user comes
+    // back before it answers, so this second call only sees `.loading`.
+    let page = Task { await store.loadProducts() }
+    try? await Task.sleep(for: .milliseconds(20))
+    page.cancel()
+    await store.loadProducts()
+    await page.value
+    try expect(await MainActor.run { store.loadState }, .loaded(expected))
+    try expect(await backend.loadCalls, 1)
 }
 
 await test("verified purchase records supporter state, finishes transaction, persists, and deduplicates") {

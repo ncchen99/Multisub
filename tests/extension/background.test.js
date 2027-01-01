@@ -426,6 +426,37 @@ async function test(name, fn) {
   });
 
 
+  await test('a translation cached before lines were ordered top to bottom: only the reordered lines are asked for again', async () => {
+    const bg = boot(async (msg) => {
+      if (msg.action === 'ping') return { ok: true, engine: engine('cloud') };
+      if (msg.action === 'translate') return { ok: true, translations: msg.lines.map((l) => 'T(' + l + ')') };
+      return { ok: true, glossary: {} };
+    });
+    const key = 'ms:92:zh-TW:en';
+    const old = { v: 1, translations: ['甲', '下\n上'], savedAt: 1, targetLang: 'zh-TW', sourceLang: 'en' };
+    const ask = async (extra) => {
+      const c = bg.connect();
+      c.send(Object.assign({ type: 'job', kind: 'translate', movieId: '92', sourceLang: 'en', targetLang: 'zh-TW',
+        lines: ['a', 'up\ndown'], referenceLines: null, starts: [0, 1], startIndex: 0 }, extra));
+      const done = await c.waitFor((m) => m.type === 'done');
+      await sleep(30);
+      return { done, first: c.posted[0].items };
+    };
+    bg.store[key] = JSON.parse(JSON.stringify(old));
+    // A page still running the older inject.js sends the old order: its cache fits.
+    assert.deepEqual((await ask({})).first, ['甲', '下\n上']);
+    // Nothing reordered in this episode: the cache is complete as it is.
+    assert.equal((await ask({ reordered: [] })).done.fromCache, true);
+    const fixed = await ask({ reordered: [1] });
+    assert.deepEqual(fixed.first, ['甲', null]);
+    assert.equal(bg.store[key].translations[1], 'T(up\ndown)');
+    assert.equal(bg.store[key].ordered, true);
+    // From then on the entry is trusted.
+    const calls = bg.calls.filter((m) => m.action === 'translate').length;
+    assert.equal((await ask({ reordered: [1] })).done.fromCache, true);
+    assert.equal(bg.calls.filter((m) => m.action === 'translate').length, calls);
+  });
+
   const job = (movieId, n, extra) => Object.assign({ type: 'job', kind: 'translate', movieId, sourceLang: 'en', targetLang: 'zh-TW',
     lines: lines(n), referenceLines: null, starts: starts(n), startIndex: 0 }, extra || {});
 
@@ -738,6 +769,20 @@ async function test(name, fn) {
     const err = await cq.waitFor((m) => m.type === 'error', 3000);
     assert.equal(err.code, 'quota-exceeded');
     assert.equal(qCalls, 1, 'quota-exceeded must not retry');
+  });
+
+  await test('region-unsupported (no free AI in this country) reaches the page as it is, asked once', async () => {
+    let calls = 0;
+    const bg = boot(async (msg) => {
+      if (msg.action === 'ping') return { ok: true, engine: Object.assign(engine('hosted'), { active: 'hosted' }), prefs: null };
+      if (msg.action === 'translate') { calls++; return { ok: false, error: 'region-unsupported', detail: '此地區不支援免費 AI，請改用自備金鑰。' }; }
+      return { ok: false };
+    });
+    const c = bg.connect();
+    c.send({ type: 'job', kind: 'translate', movieId: '779', sourceLang: 'en', targetLang: 'zh-TW',
+      lines: lines(24), referenceLines: null, starts: starts(24), startIndex: 0 });
+    assert.equal((await c.waitFor((m) => m.type === 'error', 3000)).code, 'region-unsupported');
+    assert.equal(calls, 1);
   });
 
   await test('429 rate-limited (per-minute limit): every worker waits Retry-After, no chunk is lost, no error shown', async () => {

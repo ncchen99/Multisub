@@ -767,6 +767,13 @@ test("429 from the free AI: per-minute limit (retry on its own) vs. the daily qu
     try expect(daily.retryAfter, nil)
     let empty = HostedLLM.classifyError(status: 429, data: body(#"{"ok":false,"error":"","quota":{"limit":6,"used":6,"remaining":0}}"#))
     try expect(empty.code, "quota-exceeded")
+    // No free AI in the user's country (the server's reply, word for word).
+    let region = HostedLLM.classifyError(status: 429, data: body(#"{"ok":false,"error":"quota-exceeded","detail":"此地區不支援免費 AI，請改用自備金鑰（自己的 API Key）。","reason":"region-unsupported"}"#))
+    try expect(region, .regionUnsupported)
+    try expect(region.code, "region-unsupported")
+    try expect(region.message, "此地區不支援免費 AI，請改用自備金鑰。")
+    try expect(region.quota, nil)
+    try expect(region.retryAfter, nil)
     try expect(HostedLLM.parseRetryAfter(" 12 "), 12)
     try expect(HostedLLM.parseRetryAfter("Wed, 21 Oct 2026 07:28:00 GMT"), nil)
     try expect(HostedLLM.parseRetryAfter("-3"), nil)
@@ -876,6 +883,36 @@ test("lexicon: glosses for single words below the learner level are dropped, phr
                [[Annotation(term: "reluctant", gloss: "不情願")], [Annotation(term: "figure out", gloss: "弄清楚")]])
     try expect(Lexicon.isKnown("gonna", atLevel: "B1"), true)
     try expect(Lexicon.isKnown("ominous", atLevel: "C1"), false)
+}
+
+// MARK: - Translation prompts
+
+test("systemPrompt: the speaker-tag example, word for word the Chrome extension's") {
+    let s = Prompts.systemPrompt(language: "Traditional Chinese (Taiwan)")
+    try expect(s.contains("\"[Tobin] You really think the old boiler's haunted?\" should become \"[托賓] 你真的覺得那台舊鍋爐鬧鬼嗎？\", never"), true)
+}
+
+// MARK: - Batch translation replies
+
+test("parseNumbered: a two-row line keeps its second row, however the model wrote it") {
+    try expect(Prompts.parseNumbered("1. 第一行 / 第二行\n2. 甲／乙\n3. 丙 ／ 丁\n4. and/or", expected: 4),
+               ["第一行\n第二行", "甲\n乙", "丙\n丁", "and/or"])
+    // The second row on its own unnumbered line (real Claude output; the same
+    // reply as in the Chrome extension's prompts.test.js).
+    try expect(Prompts.parseNumbered("1. 歡迎回到實驗室。\n2. 沒有人看得懂\n這些說明。\n3. 保持冷靜。", expected: 3),
+               ["歡迎回到實驗室。", "沒有人看得懂\n這些說明。", "保持冷靜。"])
+    try expect(Prompts.parseNumbered("1. －你碰了機器嗎？\n－我發誓沒有。\n2. b", expected: 2), ["－你碰了機器嗎？\n－我發誓沒有。", "b"])
+    try expect(Prompts.parseNumbered("1. a\n   b / c\n2. d", expected: 2), ["a\nb\nc", "d"])
+    try expect(Prompts.parseNumbered("1.\n甲\n2. 乙", expected: 2), ["甲", "乙"])
+}
+
+test("parseNumbered: prose around the list, duplicates and bad numbers are ignored; missing items are nil") {
+    try expect(Prompts.parseNumbered("Sure, here you go:\n1. 甲\n2. 乙\n\nLet me know if you need changes.", expected: 2), ["甲", "乙"])
+    try expect(Prompts.parseNumbered("1. 甲\n\n2. 乙\n   \n", expected: 2), ["甲", "乙"])
+    try expect(Prompts.parseNumbered("1. 甲\n9. out of range\nstray\n2. 乙", expected: 2), ["甲", "乙"])
+    try expect(Prompts.parseNumbered("1. first\n1. dup\nmore\n2. two", expected: 2), ["first", "two"])
+    try expect(Prompts.parseNumbered("0. zero\n1. one\n2. two\n3. three", expected: 2), ["one", "two"])
+    try expect(Prompts.parseNumbered("1. one\n3. three", expected: 3), nil)
 }
 
 print("RESULT {\"passed\":\(passed),\"failed\":\(failed)}")

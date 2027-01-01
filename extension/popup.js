@@ -357,7 +357,7 @@ function renderStatus() {
     case 'fallback':
       if (settings.mode === 'netflix') {
         setStatus('沒抓到字幕，請重新整理頁面', 'err', { label: '重新整理', run: reloadNetflixTab });
-      } else if (st.errorCode && st.errorCode !== 'quota-exceeded') {
+      } else if (st.errorCode && !['quota-exceeded', 'region-unsupported'].includes(st.errorCode)) {
         setStatus(MS.errorText(st.errorCode), 'err');
       } else {
         setStatus('');
@@ -365,7 +365,7 @@ function renderStatus() {
       return;
     case 'error':
       // Engine and quota problems have their own banner / alert.
-      if (['engine-not-ready', 'consent-required', 'quota-exceeded'].includes(st.errorCode)) setStatus('');
+      if (['engine-not-ready', 'consent-required', 'quota-exceeded', 'region-unsupported'].includes(st.errorCode)) setStatus('');
       else setStatus(MS.errorText(st.errorCode), 'err');
       return;
     default:
@@ -612,7 +612,9 @@ function resetTimeText(q) {
 function renderEngineCard() {
   const mode = MS.modeById(settings.mode);
   const hosted = !!mode && mode.needsEngine && view.nativeOk === true && engineReady() && view.engine.active === 'hosted';
-  const pct = hosted ? quotaUsedPercent(view.quota) : null;
+  // No free AI in this country: nothing to meter, and no reset to wait for.
+  const region = hosted && !!(view.status && view.status.errorCode === 'region-unsupported');
+  const pct = hosted && !region ? quotaUsedPercent(view.quota) : null;
   const meter = $('quotaMeter');
   meter.hidden = pct == null;
   if (pct != null) {
@@ -625,9 +627,12 @@ function renderEngineCard() {
     // Two thirds gone (4 of 6 credits): amber before it runs out.
     meter.classList.toggle('low', pct >= 66 && pct < 100);
   }
-  const refused = hosted && !!(view.status && view.status.errorCode === 'quota-exceeded');
+  const refused = region || (hosted && !!(view.status && view.status.errorCode === 'quota-exceeded'));
   $('quotaExceededBanner').hidden = !refused;
-  if (refused) $('quotaExceededText').textContent = '今日免費額度已用完' + resetTimeText(view.quota) + '。';
+  if (refused) {
+    $('quotaExceededText').textContent = region ? MS.errorText('region-unsupported') + '。'
+      : '今日免費額度已用完' + resetTimeText(view.quota) + '。';
+  }
 }
 
 // H-3: the built-in free AI is the engine (or the fallback when nothing else
@@ -821,6 +826,7 @@ function organizeVocabErrorText(code, detail) {
     case 'auth-failed':
     case 'provider-quota':
     case 'quota-exceeded':
+    case 'region-unsupported':
     case 'network':
     case 'provider-error':
       return '整理失敗：' + MS.errorText(code);

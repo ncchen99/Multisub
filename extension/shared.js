@@ -196,6 +196,10 @@
     // Your own API key's account is out of credit or over its spending cap.
     'provider-quota': 'AI 服務帳戶的額度用完了，請到服務商網站儲值或調高用量上限',
     'quota-exceeded': '今日免費 AI 額度已用完（每日 6 集劇集或 3 部電影），明天會自動重置，或打開 MultiSub App 填入自己的 API Key 繼續使用',
+    // The built-in AI isn't offered in the user's country (the server sends it
+    // as 'quota-exceeded' with reason 'region-unsupported'). Waiting or asking
+    // again can't help; their own key does.
+    'region-unsupported': '此地區不支援免費 AI，請改用自備金鑰',
     'network': '連不上 AI 服務，請檢查網路',
     'provider-error': 'AI 服務暫時出錯，請稍後再試',
     'consent-required': '使用免費內建 AI 前需要你的同意：點 Safari 工具列的 MultiSub 圖示，按「需要先同意使用條款」',
@@ -429,6 +433,29 @@
       if (t <= cues[k].end + CUE_HOLD_SEC) return k;
     }
     return -1;
+  }
+
+  // Cues overlapping by less than this are timing slack, not two lines meant
+  // to be read together: the later one simply replaces the earlier.
+  const OVERLAP_MIN_SEC = 0.3;
+  const SHOWING_MAX = 3; // a file with broken end times must not fill the screen
+
+  // Every cue on screen at time t, as indices ordered top to bottom: the one
+  // findCueIndex() picks plus earlier ones still running beside it (a second
+  // speaker, a sign over dialogue), which Netflix shows together. Ordered by
+  // `pos` (see inject.js's mergeCues) when they all have one, else by start.
+  function showingCueIndexes(cues, t) {
+    const newest = findCueIndex(cues, t);
+    if (newest < 0) return [];
+    const out = [newest];
+    const maxEnd = maxEnds(cues);
+    for (let k = newest - 1; k >= 0 && t <= maxEnd[k] && out.length < SHOWING_MAX; k--) {
+      const c = cues[k];
+      if (t > c.end || Math.min(c.end, cues[newest].end) - cues[newest].start < OVERLAP_MIN_SEC) continue;
+      if (!out.some((i) => cues[i].text === c.text)) out.unshift(k);
+    }
+    if (out.every((i) => cues[i].pos != null)) out.sort((a, b) => cues[a].pos - cues[b].pos || a - b);
+    return out;
   }
 
   // Index of the cue showing at time t or, between cues, the next one to
@@ -682,6 +709,7 @@
     fixedChunks: fixedChunks,
     orderChunks: orderChunks,
     findCueIndex: findCueIndex,
+    showingCueIndexes: showingCueIndexes,
     cueIndexAtOrAfter: cueIndexAtOrAfter,
     cacheGroup: cacheGroup,
     translateKey: translateKey,

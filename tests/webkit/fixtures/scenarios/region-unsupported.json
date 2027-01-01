@@ -1,0 +1,12 @@
+{
+  "name": "translate where the free AI isn't offered: the original line and a hint to use your own key",
+  "nativeErrors": { "translate": "region-unsupported" },
+  "settings": { "enabled": true, "mode": "translate", "targetLang": "zh-TW", "annotateLevel": "B1",
+                "fontScale": 1, "bottomOffset": 10, "mergedMode": true, "prefsUpdatedAt": 1 },
+  "checkpoints": [
+    { "time": 2, "expect": { "original": "Welcome back to the laboratory.", "text": "",
+                             "hint": "MultiSub：此地區不支援免費 AI，請改用自備金鑰" } }
+  ],
+  "status": { "mode": "translate", "status": "error", "errorCode": "region-unsupported" },
+  "native": { "translate": 1, "annotate": 0 }
+}

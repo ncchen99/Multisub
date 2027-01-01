@@ -87,6 +87,15 @@ test('free quota meter: 已用 N% as a progressbar, red at 100%; 「用完」 on
     status: { onWatchPage: true, status: 'error', errorCode: 'quota-exceeded', tracks: [], totalCues: 10, translatedCount: 0 } }));
   assert.match(refused.alert, /^今日免費額度已用完/);
   assert.equal(refused.status, '');
+  // No free AI in this country: says so, with the same way to your own key,
+  // and nothing about today's quota or when it resets.
+  const region = run(base('quota-meter', { engine: engineHosted, quota: { limit: 6, used: 0, remaining: 6, resetAt: '2027-01-02T00:00:00Z' },
+    status: { onWatchPage: true, status: 'error', errorCode: 'region-unsupported', tracks: [], totalCues: 10, translatedCount: 0 } }));
+  assert.equal(region.alert, '此地區不支援免費 AI，請改用自備金鑰。');
+  assert.equal(region.alertButton, '改用自己的金鑰');
+  assert.equal(region.shown, false, 'no meter');
+  assert.equal(region.status, '');
+  assert.ok(!/重置|額度/.test(region.body), region.body);
   // Netflix mode needs no AI: no meter.
   const netflix = run(base('quota-meter', { engine: engineHosted, quota: { limit: 6, used: 2, remaining: 4 },
     store: { settings: Object.assign({}, translateSettings.settings, { mode: 'netflix' }) } }));

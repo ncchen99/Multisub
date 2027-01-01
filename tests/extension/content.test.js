@@ -2,6 +2,7 @@
 const fs = require('fs');
 const vm = require('vm');
 const assert = require('assert/strict');
+const path = require('path');
 const EXT = process.env.EXT || require('path').resolve(__dirname, '../../extension');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -605,6 +606,201 @@ async function test(name, fn) {
     t.stop();
   });
 
+
+  // A user saw both bilingual modes draw four lines (two English, two
+  // Chinese) upside down. A subtitle sent as one cue per line with the same
+  // timing, lower line first, does that unless inject.js merges them top to
+  // bottom. These run the real parsers on the dialogue fixtures and check
+  // the overlay's order: the original's lines, then the second language's.
+  const dialogue = (() => {
+    const P = require('./inject-parsers.js').loadInjectParsers(EXT);
+    const fx = path.resolve(__dirname, '../webkit/fixtures/dialogue');
+    const j = (x) => JSON.parse(JSON.stringify(x));
+    return { en: j(P.parseWebVTT(fs.readFileSync(fx + '/en.vtt', 'utf8'))), zh: j(P.parseTTML(fs.readFileSync(fx + '/zh-Hant.dfxp', 'utf8'))) };
+  })();
+  const lineTexts = (el) => el.children.filter((c) => c.classList.contains('ms-line')).map((c) => c.textContent);
+  const stackOrder = (t) => t.html.querySelector('#multisub-overlay').children.map((c) => c.id);
+
+  await test('four lines at once, netflix mode: each language top to bottom, original above', async () => {
+    const t = boot({ stored: settingsWith({ mode: 'netflix' }), ping: () => ({ ok: true, engine: null }) });
+    t.video.currentTime = 6;
+    await sleep(150);
+    t.fromPage({ type: 'active-track', movieId: '81', bcp47: 'en', audioBcp47: 'en' });
+    t.fromPage({ type: 'tracks', movieId: '81', tracks: TRACKS });
+    await sleep(10);
+    t.fromPage({ type: 'cues', movieId: '81', trackId: 'en:SUBTITLES:0', purpose: 'source', cues: dialogue.en, cleaned: true });
+    t.fromPage({ type: 'cues', movieId: '81', trackId: 'zh:SUBTITLES:2', purpose: 'reference', cues: dialogue.zh, cleaned: true });
+    await sleep(150);
+    assert.deepEqual(lineTexts(t.overlayOriginal()), ['-Did you touch the machine?', '-No, I swear.']);
+    assert.deepEqual(lineTexts(t.overlayText()), ['－你碰了機器嗎？', '－我發誓沒有。']);
+    assert.deepEqual(stackOrder(t).slice(0, 2), ['multisub-original', 'multisub-text']);
+    t.video.currentTime = 10;
+    await sleep(150);
+    assert.deepEqual(lineTexts(t.overlayOriginal()), ['Nobody understands', 'the instructions.']);
+    assert.deepEqual(lineTexts(t.overlayText()), ['沒有人看得懂', '這些說明。']);
+    t.stop();
+  });
+
+  await test('four lines at once, translate mode: AI line under the original, both top to bottom', async () => {
+    const t = boot({ stored: settingsWith({ mode: 'translate' }), ping: () => ({ ok: true, engine: cloudEngine }) });
+    t.video.currentTime = 6;
+    await sleep(150);
+    t.fromPage({ type: 'active-track', movieId: '81', bcp47: 'en', audioBcp47: 'en' });
+    t.fromPage({ type: 'tracks', movieId: '81', tracks: TRACKS });
+    await sleep(10);
+    t.fromPage({ type: 'cues', movieId: '81', trackId: 'en:SUBTITLES:0', purpose: 'source', cues: dialogue.en, cleaned: true });
+    t.fromPage({ type: 'cues', movieId: '81', trackId: 'zh:SUBTITLES:2', purpose: 'reference', cues: dialogue.zh, cleaned: true });
+    await sleep(150);
+    const job = t.port().posted.find((m) => m.type === 'job');
+    assert.equal(job.lines[1], '-Did you touch the machine?\n-No, I swear.');
+    assert.equal(job.referenceLines[1], '－你碰了機器嗎？\n－我發誓沒有。', 'the AI gets the official lines in order too');
+    t.port().onMessage.fire({ type: 'progress', kind: 'translate', start: 1, items: ['－你碰過機器嗎？\n－我發誓沒有。'] });
+    await sleep(150);
+    assert.deepEqual(lineTexts(t.overlayOriginal()), ['-Did you touch the machine?', '-No, I swear.']);
+    assert.deepEqual(lineTexts(t.overlayText()), ['－你碰過機器嗎？', '－我發誓沒有。']);
+    assert.deepEqual(stackOrder(t).slice(0, 2), ['multisub-original', 'multisub-text']);
+    t.stop();
+  });
+
+  // Two cues up together without sharing their timing: B starts 0.5 s after A.
+  // Netflix shows both; only the newer one used to be drawn.
+  const OVER = {
+    en: [{ start: 10, end: 13, text: 'Did you figure it out?', pos: 84.67 }, { start: 10.5, end: 13, text: 'He stumbled.', pos: 79.33 }],
+    zh: [{ start: 10, end: 13, text: '你弄清楚了嗎？', pos: 84.67 }, { start: 10.5, end: 13, text: '他絆倒了。', pos: 79.33 }]
+  };
+  async function overlapping(mode, cues = OVER) {
+    const t = boot({ stored: settingsWith({ mode: mode }), ping: () => ({ ok: true, engine: cloudEngine }) });
+    t.video.currentTime = 10.2;
+    await sleep(150);
+    t.fromPage({ type: 'active-track', movieId: '81', bcp47: 'en', audioBcp47: 'en' });
+    t.fromPage({ type: 'tracks', movieId: '81', tracks: TRACKS });
+    await sleep(10);
+    t.fromPage({ type: 'cues', movieId: '81', trackId: 'en:SUBTITLES:0', purpose: 'source', cues: cues.en, cleaned: true, ordered: true });
+    t.fromPage({ type: 'cues', movieId: '81', trackId: 'zh:SUBTITLES:2', purpose: 'reference', cues: cues.zh, cleaned: true, ordered: true });
+    await sleep(150);
+    return t;
+  }
+
+  await test('partly overlapping cues, netflix mode: both lines of both languages, top to bottom', async () => {
+    const t = await overlapping('netflix');
+    assert.deepEqual(lineTexts(t.overlayOriginal()), ['Did you figure it out?']);
+    t.video.currentTime = 11;
+    await sleep(150);
+    assert.deepEqual(lineTexts(t.overlayOriginal()), ['He stumbled.', 'Did you figure it out?']);
+    assert.deepEqual(lineTexts(t.overlayText()), ['他絆倒了。', '你弄清楚了嗎？']);
+    t.stop();
+    // Cues from an inject.js that sends no positions: the earlier one on top.
+    const bare = (list) => list.map((c) => ({ start: c.start, end: c.end, text: c.text }));
+    const old = await overlapping('netflix', { en: bare(OVER.en), zh: bare(OVER.zh) });
+    old.video.currentTime = 11;
+    await sleep(150);
+    assert.deepEqual(lineTexts(old.overlayOriginal()), ['Did you figure it out?', 'He stumbled.']);
+    assert.deepEqual(lineTexts(old.overlayText()), ['你弄清楚了嗎？', '他絆倒了。']);
+    old.stop();
+  });
+
+  await test('partly overlapping cues, translate mode: translations in the order of their originals', async () => {
+    const t = await overlapping('translate');
+    t.video.currentTime = 11;
+    t.port().onMessage.fire({ type: 'progress', kind: 'translate', start: 1, items: ['他跌倒了。'] });
+    await sleep(150);
+    assert.deepEqual(lineTexts(t.overlayOriginal()), ['He stumbled.', 'Did you figure it out?']);
+    assert.deepEqual(lineTexts(t.overlayText()), ['他跌倒了。'], 'the other one is still being translated');
+    t.port().onMessage.fire({ type: 'progress', kind: 'translate', start: 0, items: ['你搞懂了嗎？'] });
+    await sleep(150);
+    assert.deepEqual(lineTexts(t.overlayText()), ['他跌倒了。', '你搞懂了嗎？']);
+    t.stop();
+  });
+
+  await test('partly overlapping cues, annotate mode: both lines, each with its own glosses', async () => {
+    const t = await overlapping('annotate');
+    t.video.currentTime = 11;
+    await sleep(150);
+    assert.deepEqual(lineTexts(t.overlayText()), ['He stumbled.', 'Did you figure it out?'], 'plain until the glosses arrive');
+    t.port().onMessage.fire({ type: 'progress', kind: 'annotate', start: 0, items: [[{ term: 'figure it out', gloss: '弄清楚' }], [{ term: 'stumbled', gloss: '絆倒' }]] });
+    await sleep(150);
+    assert.deepEqual(lineTexts(t.overlayText()), ['He stumbled絆倒.', 'Did you figure it out弄清楚?']);
+    t.video.currentTime = 10.2;
+    await sleep(150);
+    assert.deepEqual(lineTexts(t.overlayText()), ['Did you figure it out弄清楚?']);
+    t.stop();
+  });
+
+  await test('the translate job names the lines older versions had in another order, if inject.js orders them', async () => {
+    const cues = { en: [Object.assign({ reordered: true }, OVER.en[0]), OVER.en[1]], zh: OVER.zh };
+    const t = await overlapping('translate', cues);
+    assert.deepEqual(t.port().posted.find((m) => m.type === 'job').reordered, [0]);
+    t.fromPage({ type: 'cues', movieId: '81', trackId: 'en:SUBTITLES:0', purpose: 'source', cues: OVER.en, cleaned: true });
+    await sleep(150);
+    assert.equal('reordered' in t.port().posted.find((m) => m.type === 'job'), false, 'an older inject.js');
+    t.stop();
+  });
+
+  await test('DOM fallback: Netflix\'s line boxes are read top to bottom by position, not DOM order', async () => {
+    const t = boot({ stored: settingsWith({ mode: 'translate' }), ping: () => ({ ok: true, engine: cloudEngine }), scale: 0.01 });
+    await sleep(150);
+    t.fromPage({ type: 'active-track', movieId: '81', bcp47: 'en', audioBcp47: 'en' });
+    t.fromPage({ type: 'tracks', movieId: '81', tracks: TRACKS });
+    await sleep(10);
+    for (let i = 0; i < 3; i++) {
+      t.fromPage({ type: 'track-error', movieId: '81', trackId: 'en:SUBTITLES:0', purpose: 'source', error: 'HTTP 500' });
+      await sleep(90);
+    }
+    const box = (text, top) => {
+      const b = new Node('div'); b.classList.add('player-timedtext-text-container');
+      const span = new Node('span'); span.textContent = text; b.appendChild(span);
+      // As in a browser: no boxes at all under display:none, which is what
+      // html.multisub-native-hidden gives them whenever the fallback draws.
+      b.getBoundingClientRect = () => (t.html.classList.contains('multisub-native-hidden')
+        ? { top: 0, left: 0, height: 0, width: 0 } : { top: top, left: 0, height: 30, width: 400 });
+      return b;
+    };
+    t.timedtext.append(box('-No, I swear.', 420), box('-Did you touch the machine?', 380));
+    await sleep(150);
+    assert.ok(t.html.classList.contains('multisub-native-hidden'), 'measured, and hidden again');
+    const line = t.port().posted.find((m) => m.type === 'line');
+    assert.equal(line.text, '-Did you touch the machine?\n-No, I swear.');
+    t.port().onMessage.fire({ type: 'line-result', kind: 'translate', text: line.text, result: '－你碰過機器嗎？\n－我發誓沒有。' });
+    await sleep(150);
+    assert.deepEqual(lineTexts(t.overlayOriginal()), ['-Did you touch the machine?', '-No, I swear.']);
+    assert.deepEqual(lineTexts(t.overlayText()), ['－你碰過機器嗎？', '－我發誓沒有。']);
+    t.stop();
+  });
+
+  await test('DOM fallback in a region without the free AI: one request, then none until the engine changes', async () => {
+    let active = cloudEngine;
+    const t = boot({ stored: settingsWith({ mode: 'translate' }), ping: () => ({ ok: true, engine: active }), scale: 0.01 });
+    await sleep(150);
+    t.fromPage({ type: 'active-track', movieId: '81', bcp47: 'en', audioBcp47: 'en' });
+    t.fromPage({ type: 'tracks', movieId: '81', tracks: TRACKS });
+    await sleep(10);
+    for (let i = 0; i < 3; i++) {
+      t.fromPage({ type: 'track-error', movieId: '81', trackId: 'en:SUBTITLES:0', purpose: 'source', error: 'HTTP 500' });
+      await sleep(90);
+    }
+    const show = (text) => {
+      const b = new Node('div'); b.classList.add('player-timedtext-text-container');
+      const span = new Node('span'); span.textContent = text; b.appendChild(span);
+      t.timedtext.textContent = ''; t.timedtext.append(b);
+    };
+    const asked = () => t.port().posted.filter((m) => m.type === 'line').map((m) => m.text);
+    show('One.');
+    await sleep(150);
+    assert.deepEqual(asked(), ['One.']);
+    t.port().onMessage.fire({ type: 'line-result', kind: 'translate', text: 'One.', code: 'region-unsupported' });
+    show('Two.');
+    // A minute later, well past the 10 s pause after any other error.
+    vm.runInContext('{ const now = Date.now; Date.now = () => now() + 60000; }', t.ctx);
+    await sleep(300);
+    assert.deepEqual(asked(), ['One.']);
+    assert.equal((await t.status()).errorCode, 'region-unsupported');
+    active = Object.assign({}, cloudEngine, { provider: 'openai' });
+    await t.tabMessage({ type: 'engine-changed' });
+    await sleep(300);
+    assert.deepEqual(asked(), ['One.', 'Two.'], 'their own key now');
+    assert.equal((await t.status()).errorCode, null);
+    t.stop();
+  });
 
   // Shared setup: a translate/annotate tab with tracks reported, primary fetch requested.
   async function toFetch(t, active = 'en') {

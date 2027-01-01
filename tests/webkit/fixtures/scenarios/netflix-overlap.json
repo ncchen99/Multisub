@@ -1,0 +1,68 @@
+{
+  "name": "netflix, overlap: cues up together without sharing their timing all show, top to bottom (positions on the <p>s)",
+  "fixtures": "../overlap",
+  "settings": {
+    "enabled": true,
+    "mode": "netflix",
+    "targetLang": "zh-TW",
+    "annotateLevel": "B1",
+    "fontScale": 1,
+    "bottomOffset": 10,
+    "mergedMode": true,
+    "prefsUpdatedAt": 1
+  },
+  "checkpoints": [
+    {
+      "time": 5.5,
+      "expect": {
+        "original": "NO ENTRY",
+        "text": "禁止進入",
+        "visualOrder": "NO ENTRY\n禁止進入"
+      }
+    },
+    {
+      "time": 7,
+      "expect": {
+        "original": "NO ENTRY\nWe can't go in there.",
+        "text": "禁止進入\n我們不能進去。",
+        "visualOrder": "NO ENTRY\nWe can't go in there.\n禁止進入\n我們不能進去。"
+      }
+    },
+    {
+      "time": 8.6,
+      "expect": {
+        "original": "NO ENTRY",
+        "text": "禁止進入",
+        "visualOrder": "NO ENTRY\n禁止進入"
+      }
+    },
+    {
+      "time": 13,
+      "snapshot": true,
+      "expect": {
+        "original": "-Hurry up!\n-Wait for me!",
+        "text": "－快一點！\n－等等我！",
+        "visualOrder": "-Hurry up!\n-Wait for me!\n－快一點！\n－等等我！"
+      }
+    },
+    {
+      "time": 19,
+      "expect": {
+        "original": "-Nobody heard it?\n-No.",
+        "text": "－沒人聽到嗎？\n－沒有。",
+        "visualOrder": "-Nobody heard it?\n-No.\n－沒人聽到嗎？\n－沒有。"
+      }
+    }
+  ],
+  "status": {
+    "mode": "netflix",
+    "status": "ready",
+    "totalCues": 6,
+    "fallback": false,
+    "secondState": "ready"
+  },
+  "native": {
+    "translate": 0,
+    "annotate": 0
+  }
+}

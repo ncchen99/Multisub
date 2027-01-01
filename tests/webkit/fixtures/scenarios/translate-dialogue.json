@@ -1,0 +1,17 @@
+{
+  "name": "translate, dialogue: four lines at once, original then AI line, each top to bottom",
+  "fixtures": "../dialogue",
+  "settings": { "enabled": true, "mode": "translate", "targetLang": "zh-TW", "annotateLevel": "B1",
+                "fontScale": 1, "bottomOffset": 10, "mergedMode": true, "prefsUpdatedAt": 1 },
+  "checkpoints": [
+    { "time": 2, "expect": { "original": "Welcome back to the laboratory.", "text": "[zh] Welcome back to the laboratory.", "nativeHidden": true } },
+    { "time": 6, "snapshot": true, "expect": {
+        "original": "-Did you touch the machine?\n-No, I swear.", "text": "[zh] -Did you touch the machine?\n-No, I swear.",
+        "visualOrder": "-Did you touch the machine?\n-No, I swear.\n[zh] -Did you touch the machine?\n-No, I swear.", "textScale": 0.8 } },
+    { "time": 10, "expect": {
+        "original": "Nobody understands\nthe instructions.", "text": "[zh] Nobody understands\nthe instructions.",
+        "visualOrder": "Nobody understands\nthe instructions.\n[zh] Nobody understands\nthe instructions." } }
+  ],
+  "status": { "mode": "translate", "status": "done", "totalCues": 4, "translatedCount": 4, "fallback": false, "secondState": "ready" },
+  "native": { "ping": ">=1", "translate": ">=1", "annotate": 0 }
+}

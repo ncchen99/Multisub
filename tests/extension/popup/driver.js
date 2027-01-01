@@ -93,6 +93,7 @@
       return { shown: visible('quotaMeter'), text: $('quotaMeterText').textContent, role: bar.getAttribute('role'),
         now: bar.getAttribute('aria-valuenow'), max: bar.getAttribute('aria-valuemax'), full: $('quotaMeter').classList.contains('full'),
         width: $('quotaMeterFill').style.width, alert: visible('quotaExceededBanner') ? $('quotaExceededText').textContent : '',
+        alertButton: visible('quotaByokBtn') ? $('quotaByokBtn').textContent : '',
         banner: visible('banner') ? $('bannerText').textContent : '', status: $('statusText').textContent,
         body: document.body.innerText };
     },

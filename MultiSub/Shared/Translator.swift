@@ -716,6 +716,7 @@ actor Translator {
                 }
             } catch let error as HostedLLMError {
                 if case .quotaExceeded = error { throw error }
+                if case .regionUnsupported = error { throw error }
                 if case .authFailed = error { throw error }
                 lastError = error
                 entries = []

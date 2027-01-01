@@ -17,7 +17,10 @@
 //   "storage": { "key": ... },       // optional: more storage.local items (e.g. cached results)
 //   "engine": { ... },               // optional: engine object the stub's ping reports
 //   "nativeErrors": { "translate": "auth-failed" }, // optional: stub answers these actions with an error
-//   "fixtures": "..",                // optional: fixture dir, absolute or relative to the scenario file
+//   "fixtures": "..",                // optional: fixture dir, absolute or relative to the scenario file;
+//                                    // files it doesn't have come from its parent dir
+//   "emptyPrimary": true,            // optional: the original's track downloads without a single cue, so
+//                                    // content.js falls back to reading Netflix's own subtitle from the page
 //   "movieId": "80000001",           // optional
 //   "manifestVia": "json" | "parse", // optional: Response.json (default) or JSON.parse
 //   "scheme": "https" | "http",      // optional, default https; --scheme overrides
@@ -61,6 +64,11 @@ struct WatchRunner {
     let fixturesArg = scenario["fixtures"] as? String ?? ".."
     let fixtures = fixturesArg.hasPrefix("/") ? fileURL(fixturesArg)
       : fileURL(scenarioURL.deletingLastPathComponent().appendingPathComponent(fixturesArg).path)
+    func fixture(_ name: String) -> URL {
+      let own = fixtures.appendingPathComponent(name)
+      if FileManager.default.fileExists(atPath: own.path) { return own }
+      return fixtures.deletingLastPathComponent().appendingPathComponent(name)
+    }
     let movieId = scenario["movieId"] as? String ?? "80000001"
     var result: [String: Any] = ["command": "watch", "scenario": scenario["name"] ?? scenarioURL.lastPathComponent,
                                  "language": Locale.preferredLanguages.first ?? "?"]
@@ -74,9 +82,9 @@ struct WatchRunner {
     guard scheme == "http" || scheme == "https" else { Out.fail("--scheme must be http or https") }
     result["scheme"] = scheme
     var files: [String: (file: URL, type: String)] = [
-      "/subs/en.vtt": (fixtures.appendingPathComponent("en.vtt"), "text/vtt;charset=utf-8"),
-      "/subs/zh-Hant.dfxp": (fixtures.appendingPathComponent("zh-Hant.dfxp"), "application/ttml+xml"),
-      "/subs/zh-Hant-forced.dfxp": (fixtures.appendingPathComponent("zh-Hant-forced.dfxp"), "application/ttml+xml"),
+      "/subs/en.vtt": (fixture("en.vtt"), "text/vtt;charset=utf-8"),
+      "/subs/zh-Hant.dfxp": (fixture("zh-Hant.dfxp"), "application/ttml+xml"),
+      "/subs/zh-Hant-forced.dfxp": (fixture("zh-Hant-forced.dfxp"), "application/ttml+xml"),
     ]
     if let video = prepareVideo(options.values["video"] ?? scenario["video"] as? String ?? "auto") {
       files["/video.mp4"] = (video, "video/mp4")
@@ -92,12 +100,13 @@ struct WatchRunner {
       guard let f = files[path], let d = try? Data(contentsOf: f.file) else { return "https://cdn.invalid" + path }
       return "data:\(f.type);base64," + d.base64EncodedString()
     }
-    var manifest = ((try? String(contentsOf: fixtures.appendingPathComponent("manifest.json"), encoding: .utf8)) ?? "")
+    var manifest = ((try? String(contentsOf: fixture("manifest.json"), encoding: .utf8)) ?? "")
       .replacingOccurrences(of: "{{MOVIE_ID}}", with: movieId)
     let token = try! NSRegularExpression(pattern: "\\{\\{URL:([^}]+)\\}\\}")
     for m in token.matches(in: manifest, range: NSRange(manifest.startIndex..., in: manifest)).reversed() {
       guard let whole = Range(m.range, in: manifest), let path = Range(m.range(at: 1), in: manifest) else { continue }
-      manifest.replaceSubrange(whole, with: resourceURL(String(manifest[path])))
+      let empty = scenario["emptyPrimary"] as? Bool == true && manifest[path] == "/subs/en.vtt"
+      manifest.replaceSubrange(whole, with: empty ? "data:text/vtt,WEBVTT" : resourceURL(String(manifest[path])))
     }
     let manifestData = Data(manifest.utf8)
     let manifestURL: String
@@ -125,7 +134,7 @@ struct WatchRunner {
     checks.add("background content loads", bgError == nil, bgError.map { host.describe($0) })
 
     // The watch page
-    guard var html = try? String(contentsOf: fixtures.appendingPathComponent("netflix-watch.html"), encoding: .utf8)
+    guard var html = try? String(contentsOf: fixture("netflix-watch.html"), encoding: .utf8)
     else { Out.fail("missing fixture netflix-watch.html in \(fixtures.path)") }
     var fx: [String: Any] = ["movieId": movieId, "manifestURL": manifestURL, "manifestMethod": scheme == "http" ? "POST" : "GET",
                              "subsURL": resourceURL("/subs/en.vtt"),
@@ -355,6 +364,13 @@ struct WatchRunner {
         overlayParent: overlay && overlay.parentElement ? overlay.parentElement.className : null,
         original: text(o),
         text: text(t),
+        // Every visible line of the overlay read top to bottom by where it
+        // is drawn, so a scenario can pin the order the viewer sees (the
+        // original's lines, then the second language's), not just DOM order.
+        visualOrder: (overlay ? Array.from(overlay.querySelectorAll('.ms-line')) : [])
+          .filter((l) => shown(l.parentElement) && l.getClientRects().length > 0)
+          .map((l) => ({ top: l.getBoundingClientRect().top, text: l.textContent }))
+          .sort((a, b) => a.top - b.top).map((l) => l.text).join('\\n'),
         plain: plain,
         terms: terms,
         hint: shown(hint) ? hint.textContent : '',

@@ -74,6 +74,7 @@ final class VocabExtractionManager {
         var needsEngineSetup: Bool {
             failureCode == TranslatorError.engineNotReady.code
                 || failureCode == TranslatorError.modelNotDownloaded.code
+                || failureCode == HostedLLMError.regionUnsupportedCode
         }
 
         /// One line for the episode list.

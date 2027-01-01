@@ -119,7 +119,7 @@ const hostedPace = { tokens: HOSTED_BURST, refilling: false, waiters: [], pause:
 // whole job stops. Anything else only costs the chunk that hit it: one batch
 // that keeps failing (say, a local server whose context window is a little
 // too small for it) must not keep every later line untranslated.
-const FATAL_CODES = new Set(['auth-failed', 'provider-quota', 'engine-not-ready', 'consent-required', 'bad-request', 'model-not-ready', 'native-unavailable', 'quota-exceeded']);
+const FATAL_CODES = new Set(['auth-failed', 'provider-quota', 'engine-not-ready', 'consent-required', 'bad-request', 'model-not-ready', 'native-unavailable', 'quota-exceeded', 'region-unsupported']);
 // ...unless chunks keep failing one after another, which means the service
 // is down rather than one batch being odd.
 const MAX_CONSECUTIVE_CHUNK_FAILURES = 3;
@@ -437,6 +437,9 @@ async function startJob(conn, msg) {
     referenceLines: Array.isArray(msg.referenceLines) && msg.referenceLines.length === n
       ? msg.referenceLines.map((r) => (r == null ? null : String(r))) : null,
     starts: Array.isArray(msg.starts) && msg.starts.length === n ? msg.starts.map(Number) : null,
+    // Indices of lines an older version had in another order; null when the
+    // page's inject.js is itself that old.
+    reordered: Array.isArray(msg.reordered) ? msg.reordered : null,
     startIndex: startIndex,
     cacheKey: kind === 'translate'
       ? MS.translateKey(movieId, targetLang, sourceLang)
@@ -556,6 +559,9 @@ async function loadCachedItems(job) {
     if (job.kind === 'translate') {
       if (Array.isArray(stored.translations) && stored.translations.length === n) {
         job.items = stored.translations.map((t) => (t == null ? null : String(t)));
+        // Cached before inject.js ordered a cue's lines top to bottom: the
+        // translation has them in the old order, so these are asked for again.
+        if (job.reordered && !stored.ordered) for (const i of job.reordered) if (i < n) job.items[i] = null;
       }
     } else if (stored.level === job.level && Array.isArray(stored.annotations) && stored.annotations.length === n) {
       job.items = stored.annotations.map((a) => (a == null ? null : sanitizeAnnotations(a)));
@@ -565,10 +571,12 @@ async function loadCachedItems(job) {
 
 function cacheValue(job) {
   if (job.kind === 'translate') {
-    return {
+    const value = {
       v: CACHE_SCHEMA_VERSION, translations: job.items.slice(), savedAt: Date.now(),
       targetLang: job.targetLang, sourceLang: job.sourceLang
     };
+    if (job.reordered) value.ordered = true; // see loadCachedItems
+    return value;
   }
   return { v: CACHE_SCHEMA_VERSION, level: job.level, annotations: job.items.slice(), savedAt: Date.now() };
 }

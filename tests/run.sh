@@ -11,7 +11,7 @@ if [[ "$(uname)" == Darwin ]] && ! webkit/build.sh >/dev/null 2>&1; then
   echo "(the WebKit harness did not build; popup runs in Chrome, webkit skips)"
 fi
 status=0
-for t in extension/shared extension/background extension/content extension/layout extension/popup webkit/webkit native/native; do
+for t in extension/shared extension/inject extension/background extension/content extension/layout extension/popup webkit/webkit native/native; do
   printf '%-11s ' "$(basename "$t")"
   if out=$(node "$t.test.js" 2>&1); then
     echo "$out" | tail -1

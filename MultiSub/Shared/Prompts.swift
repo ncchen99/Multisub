@@ -47,8 +47,8 @@ enum Prompts {
         Preserve this convention in your output: keep the same bracket/dash format around the name (translated \
         into \(language) if you know its established form), then translate only the dialogue naturally after \
         it. Do NOT restructure it into a narrated attribution with invented punctuation — the tag is a label, \
-        not a sentence. For example, translating into Chinese: "[Dustin] You really think she's psycho?" should \
-        become "[達斯汀] 你真的覺得她有病嗎？", never "塵氏：「你真的認為她是瘋子？」". \
+        not a sentence. For example, translating into Chinese: "[Tobin] You really think the old boiler's haunted?" should \
+        become "[托賓] 你真的覺得那台舊鍋爐鬧鬼嗎？", never "托氏：「你真的認為那個舊鍋爐是被鬼魂佔據的？」". \
         Output ONLY the translation with no explanations, notes, or quotation marks beyond what's in the source.
         """
     }
@@ -105,23 +105,44 @@ enum Prompts {
         s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// A two-row subtitle goes out flattened as "a / b"; models answer with
+    /// " / ", a fullwidth "／", or by putting the second row on its own
+    /// unnumbered line right after the numbered one ("3. 沒有人看得懂\n這些說明。").
+    /// Such a continuation line belongs to the item above it; a blank line
+    /// ends the item, so trailing prose after the list is not swallowed.
+    /// Same rules as the Chrome extension's lib/prompts.js.
     static func parseNumbered(_ output: String, expected: Int) -> [String]? {
+        func rows(_ text: String) -> String {
+            text.replacingOccurrences(of: " / ", with: "\n")
+                .replacingOccurrences(of: #"\s*／\s*"#, with: "\n", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+        }
         var results = [String?](repeating: nil, count: expected)
-        for rawLine in output.split(separator: "\n", omittingEmptySubsequences: true) {
+        var current: Int?
+        for rawLine in output.split(separator: "\n", omittingEmptySubsequences: false) {
             let line = String(rawLine)
+            if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                current = nil
+                continue
+            }
             let range = NSRange(line.startIndex..., in: line)
             guard let m = numberedLine.firstMatch(in: line, range: range),
                   let numRange = Range(m.range(at: 1), in: line),
-                  let textRange = Range(m.range(at: 2), in: line),
-                  let num = Int(line[numRange])
-            else { continue }
-            let idx = num - 1
-            guard idx >= 0 && idx < expected else { continue }
-            let text = line[textRange]
-                .replacingOccurrences(of: " / ", with: "\n")
-                .replacingOccurrences(of: #"\s*／\s*"#, with: "\n", options: .regularExpression)
-                .trimmingCharacters(in: .whitespaces)
-            if results[idx] == nil { results[idx] = text }
+                  let textRange = Range(m.range(at: 2), in: line)
+            else {
+                if let current {
+                    let more = rows(line)
+                    let above = results[current] ?? ""
+                    if !more.isEmpty { results[current] = above.isEmpty ? more : above + "\n" + more }
+                }
+                continue
+            }
+            current = nil
+            guard let num = Int(line[numRange]), num >= 1, num <= expected else { continue }
+            if results[num - 1] == nil {
+                results[num - 1] = rows(String(line[textRange]))
+                current = num - 1
+            }
         }
         let filled = results.compactMap { $0 }
         guard filled.count == expected else { return nil }

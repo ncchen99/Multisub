@@ -1,0 +1,43 @@
+{
+  "name": "translate, page fallback: Netflix's own line boxes are read by where they sit, though they are hidden",
+  "fixtures": "../dialogue",
+  "emptyPrimary": true,
+  "settings": {
+    "enabled": true,
+    "mode": "translate",
+    "targetLang": "zh-TW",
+    "annotateLevel": "B1",
+    "fontScale": 1,
+    "bottomOffset": 10,
+    "mergedMode": true,
+    "prefsUpdatedAt": 1
+  },
+  "checkpoints": [
+    {
+      "time": 6,
+      "expect": {
+        "original": "-Did you touch the machine?\n-No, I swear.",
+        "text": "[zh] -Did you touch the machine?\n-No, I swear.",
+        "visualOrder": "-Did you touch the machine?\n-No, I swear.\n[zh] -Did you touch the machine?\n-No, I swear.",
+        "nativeHidden": true,
+        "nativeVisible": false
+      }
+    },
+    {
+      "time": 10,
+      "expect": {
+        "original": "Nobody understands\nthe instructions.",
+        "text": "[zh] Nobody understands\nthe instructions.",
+        "visualOrder": "Nobody understands\nthe instructions.\n[zh] Nobody understands\nthe instructions."
+      }
+    }
+  ],
+  "status": {
+    "mode": "translate",
+    "status": "fallback",
+    "fallback": true
+  },
+  "native": {
+    "translate": ">=2"
+  }
+}

@@ -200,7 +200,11 @@ actor StoreKitTipBackend: TipJarBackend {
                 switch verification {
                 case .verified(let transaction):
                     guard validIDs.contains(transaction.productID) else { continue }
-                    await onVerified(transaction.id, transaction.productID)
+                    // A refund arrives here too, as an update of the same
+                    // transaction: finish it, but there is nothing to thank for.
+                    if transaction.revocationDate == nil {
+                        await onVerified(transaction.id, transaction.productID)
+                    }
                     await transaction.finish()
                 case .unverified(let transaction, let error):
                     guard validIDs.contains(transaction.productID) else { continue }
@@ -377,7 +381,11 @@ final class TipJarStore {
 
         loadState = .loading
         do {
-            let fetched = try await backend.loadProducts(bundleID: bundleID)
+            // In a task of its own: SwiftUI cancels the 關於 page's `.task` when
+            // the user leaves it mid-load, and a cancelled request would end up
+            // as "can't reach the App Store" on a page with a working network.
+            let request = Task { [backend, bundleID] in try await backend.loadProducts(bundleID: bundleID) }
+            let fetched = try await request.value
             let ordered = Self.orderedProducts(fetched, bundleID: bundleID)
             if ordered.isEmpty {
                 loadState = .unavailable("目前無法取得 App Store 打賞選項，請確認網路連線後稍後再試。")

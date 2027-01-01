@@ -250,6 +250,10 @@ struct HostedTestResult: Sendable, Equatable {
 
 enum HostedLLMError: Error, LocalizedError, Sendable, Equatable {
     case quotaExceeded(detail: String, quota: HostedQuota?)
+    /// The free AI isn't offered in the user's country. The server sends it as
+    /// `quota-exceeded` (the code released versions stop at) with
+    /// `reason: region-unsupported`; only the user's own API key helps.
+    case regionUnsupported
     /// The server's short-term request limit (per device or network, per
     /// minute), not the daily quota. `retryAfter` is the server's
     /// Retry-After in seconds, when it sent one; the extension waits that
@@ -262,10 +266,14 @@ enum HostedLLMError: Error, LocalizedError, Sendable, Equatable {
     case badRequest(String)
     case consentRequired
 
+    /// Both the server's `reason` and the code the extension JS knows.
+    static let regionUnsupportedCode = "region-unsupported"
+
     /// Stable error code shared with the extension JS and SwiftUI views.
     var code: String {
         switch self {
         case .quotaExceeded: return "quota-exceeded"
+        case .regionUnsupported: return Self.regionUnsupportedCode
         case .rateLimited: return "rate-limited"
         case .authFailed: return "auth-failed"
         case .network: return "network"
@@ -281,6 +289,8 @@ enum HostedLLMError: Error, LocalizedError, Sendable, Equatable {
             return detail.isEmpty
                 ? "今日免費 AI 額度已用完（每日 6 集劇集或 3 部電影），明天會自動重置，或到設定填入自己的 API Key 繼續使用。"
                 : detail
+        case .regionUnsupported:
+            return "此地區不支援免費 AI，請改用自備金鑰。"
         case .rateLimited(let m, _), .authFailed(let m), .network(let m), .badResponse(let m), .provider(_, let m), .badRequest(let m):
             return m
         case .consentRequired:
@@ -729,6 +739,7 @@ actor HostedLLM {
         if let quota = parsed?.quota {
             updateState { $0.lastQuota = quota }
         }
+        if parsed?.reason == HostedLLMError.regionUnsupportedCode { return .regionUnsupported }
         if code == "quota-exceeded" || (status == 429 && parsed?.quota?.remaining == 0) {
             return .quotaExceeded(detail: detail, quota: parsed?.quota)
         }
@@ -961,6 +972,7 @@ private struct ErrorEnvelope: Decodable {
     let ok: Bool?
     let error: String?
     let detail: String?
+    let reason: String?
     let quota: HostedQuota?
 }
 

@@ -494,6 +494,31 @@ test('matchAnnotations: first occurrence, duplicates, overlaps left to right', (
   assert.deepEqual(segs('hello world', [{ term: 'planet', gloss: '行星' }]), [{ text: 'hello world' }]);
 });
 
+test('showingCueIndexes: overlapping cues show together, top to bottom', () => {
+  const at = (cues, t) => Array.from(MS.showingCueIndexes(cues, t));
+  // B starts while A is still up (10.0-13.0 and 10.5-13.0).
+  const cues = [{ start: 10, end: 13, text: 'A' }, { start: 10.5, end: 13, text: 'B' }, { start: 20, end: 21, text: 'C' }];
+  assert.deepEqual(at(cues, 9), []);
+  assert.deepEqual(at(cues, 10.2), [0]);
+  assert.deepEqual(at(cues, 11), [0, 1], 'no positions: the one that started first on top');
+  assert.deepEqual(at(cues, 20.5), [2]);
+  const placed = (a, b) => [Object.assign({ pos: a }, cues[0]), Object.assign({ pos: b }, cues[1])];
+  assert.deepEqual(at(placed(84.67, 79.33), 11), [1, 0], 'A sits lower');
+  assert.deepEqual(at(placed(10, 84.67), 11), [0, 1]);
+  // A short line inside a long one, before, during and after.
+  const sign = [{ start: 0, end: 10, text: 'SIGN', pos: 10 }, { start: 2, end: 3, text: 'x', pos: 84 }];
+  assert.deepEqual([1, 2.5, 5].map((t) => at(sign, t)), [[0], [0, 1], [0]]);
+});
+
+test('showingCueIndexes: timing slack, repeats and broken end times do not stack up', () => {
+  const at = (cues, t) => Array.from(MS.showingCueIndexes(cues, t));
+  assert.deepEqual(at([{ start: 1, end: 3.2, text: 'a' }, { start: 3, end: 5, text: 'b' }], 3.1), [1], '0.2 s of slack');
+  assert.deepEqual(at([{ start: 1, end: 3, text: 'a' }, { start: 3.05, end: 5, text: 'b' }], 3.1), [1], 'the hold past the end is not an overlap');
+  assert.deepEqual(at([{ start: 1, end: 5, text: 'a' }, { start: 2, end: 5, text: 'a' }], 3), [1], 'same text once');
+  const broken = Array.from({ length: 50 }, (_, i) => ({ start: i, end: 1000, text: 'l' + i }));
+  assert.deepEqual(at(broken, 49.5), [47, 48, 49]);
+});
+
 test('findCueIndex / cueIndexAtOrAfter: an earlier, longer cue stays on screen around a shorter one', () => {
   // A 10-20 (a sign), B 12-14 inside it, C 25-27
   const cues = [{ start: 10, end: 20 }, { start: 12, end: 14 }, { start: 25, end: 27 }];
@@ -556,6 +581,7 @@ test('findTerm parity with Swift termOccurs', () => {
 
 test('errorText covers quota-exceeded', () => {
   assert.match(MS.errorText('quota-exceeded'), /今日免費 AI 額度已用完/);
+  assert.equal(MS.errorText('region-unsupported'), '此地區不支援免費 AI，請改用自備金鑰');
 });
 
 test('outlineShadow: soft is blurred layers in em in the outline colour, no hard offsets', () => {

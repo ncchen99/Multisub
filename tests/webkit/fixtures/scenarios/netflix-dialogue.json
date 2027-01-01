@@ -1,0 +1,18 @@
+{
+  "name": "netflix, dialogue: four lines at once, both languages top to bottom (same-time cues listed bottom-first)",
+  "fixtures": "../dialogue",
+  "settings": { "enabled": true, "mode": "netflix", "targetLang": "zh-TW", "annotateLevel": "B1",
+                "fontScale": 1, "bottomOffset": 10, "mergedMode": true, "prefsUpdatedAt": 1 },
+  "checkpoints": [
+    { "time": 2, "expect": { "original": "Welcome back to the laboratory.", "text": "歡迎回到實驗室。", "nativeHidden": true } },
+    { "time": 6, "snapshot": true, "expect": {
+        "original": "-Did you touch the machine?\n-No, I swear.", "text": "－你碰了機器嗎？\n－我發誓沒有。",
+        "visualOrder": "-Did you touch the machine?\n-No, I swear.\n－你碰了機器嗎？\n－我發誓沒有。", "textScale": 0.8 } },
+    { "time": 10, "expect": {
+        "original": "Nobody understands\nthe instructions.", "text": "沒有人看得懂\n這些說明。",
+        "visualOrder": "Nobody understands\nthe instructions.\n沒有人看得懂\n這些說明。" } },
+    { "time": 14, "expect": { "original": "Stay calm.", "text": "保持冷靜。" } }
+  ],
+  "status": { "mode": "netflix", "status": "ready", "totalCues": 4, "fallback": false, "secondState": "ready" },
+  "native": { "ping": ">=1", "translate": 0, "annotate": 0 }
+}
